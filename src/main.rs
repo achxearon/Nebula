@@ -8,7 +8,7 @@ mod modrinth;
 mod mojang;
 
 use anyhow::{Context, Result};
-use eframe::egui::{self, Color32, RichText, Rounding, Vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Rounding, Sense, Stroke, Vec2};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
@@ -16,11 +16,15 @@ use std::thread;
 
 use config::Config;
 
-const ACCENT: Color32 = Color32::from_rgb(124, 92, 255);
-const BG: Color32 = Color32::from_rgb(13, 11, 19);
-const PANEL: Color32 = Color32::from_rgb(17, 14, 25);
-const CARD: Color32 = Color32::from_rgb(25, 22, 36);
-const MUTED: Color32 = Color32::from_rgb(148, 143, 168);
+const ACCENT: Color32 = Color32::from_rgb(139, 108, 255);
+const ACCENT_DIM: Color32 = Color32::from_rgb(92, 68, 178);
+const ACCENT_SOFT: Color32 = Color32::from_rgb(40, 32, 68);
+const BG: Color32 = Color32::from_rgb(10, 9, 16);
+const PANEL: Color32 = Color32::from_rgb(14, 12, 22);
+const CARD: Color32 = Color32::from_rgb(22, 19, 33);
+const BORDER: Color32 = Color32::from_rgb(38, 33, 56);
+const TEXT: Color32 = Color32::from_rgb(235, 233, 245);
+const MUTED: Color32 = Color32::from_rgb(148, 143, 170);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -31,7 +35,9 @@ enum Page {
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 620.0]),
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([980.0, 660.0])
+            .with_min_inner_size([820.0, 560.0]),
         ..Default::default()
     };
     eframe::run_native(
@@ -48,49 +54,156 @@ fn setup_style(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     let mut visuals = egui::Visuals::dark();
 
-    visuals.override_text_color = Some(Color32::from_rgb(228, 226, 238));
+    visuals.override_text_color = Some(TEXT);
     visuals.panel_fill = BG;
     visuals.window_fill = CARD;
-    visuals.extreme_bg_color = Color32::from_rgb(10, 9, 15);
-    visuals.faint_bg_color = Color32::from_rgb(20, 18, 28);
-    visuals.selection.bg_fill = ACCENT;
-    visuals.selection.stroke.color = Color32::WHITE;
+    visuals.extreme_bg_color = Color32::from_rgb(8, 7, 13);
+    visuals.faint_bg_color = Color32::from_rgb(18, 16, 26);
+    visuals.selection.bg_fill = ACCENT_DIM;
+    visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
     visuals.hyperlink_color = ACCENT;
-    visuals.window_rounding = Rounding::same(10.0);
-    visuals.menu_rounding = Rounding::same(8.0);
+    visuals.window_rounding = Rounding::same(12.0);
+    visuals.menu_rounding = Rounding::same(9.0);
+    visuals.window_stroke = Stroke::new(1.0, BORDER);
+    visuals.window_shadow = egui::epaint::Shadow {
+        offset: Vec2::new(0.0, 8.0),
+        blur: 24.0,
+        spread: 0.0,
+        color: Color32::from_black_alpha(120),
+    };
+    visuals.popup_shadow = visuals.window_shadow;
 
     visuals.widgets.noninteractive.bg_fill = CARD;
-    visuals.widgets.noninteractive.rounding = Rounding::same(6.0);
-    visuals.widgets.inactive.bg_fill = Color32::from_rgb(31, 27, 44);
-    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(31, 27, 44);
-    visuals.widgets.inactive.rounding = Rounding::same(6.0);
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(43, 37, 62);
-    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(43, 37, 62);
-    visuals.widgets.hovered.rounding = Rounding::same(6.0);
-    visuals.widgets.active.bg_fill = ACCENT;
-    visuals.widgets.active.weak_bg_fill = ACCENT;
-    visuals.widgets.active.rounding = Rounding::same(6.0);
+    visuals.widgets.noninteractive.weak_bg_fill = CARD;
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, MUTED);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
+    visuals.widgets.noninteractive.rounding = Rounding::same(8.0);
+    visuals.widgets.inactive.bg_fill = Color32::from_rgb(29, 25, 43);
+    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(29, 25, 43);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
+    visuals.widgets.inactive.rounding = Rounding::same(8.0);
+    visuals.widgets.hovered.bg_fill = Color32::from_rgb(42, 36, 60);
+    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(42, 36, 60);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT_DIM);
+    visuals.widgets.hovered.rounding = Rounding::same(8.0);
+    visuals.widgets.active.bg_fill = ACCENT_DIM;
+    visuals.widgets.active.weak_bg_fill = ACCENT_DIM;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
+    visuals.widgets.active.rounding = Rounding::same(8.0);
+    visuals.widgets.open.bg_fill = Color32::from_rgb(34, 29, 50);
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0, BORDER);
+    visuals.widgets.open.rounding = Rounding::same(8.0);
 
     style.visuals = visuals;
-    style.spacing.item_spacing = Vec2::new(8.0, 8.0);
-    style.spacing.button_padding = Vec2::new(10.0, 5.0);
-    style.text_styles.insert(
-        egui::TextStyle::Heading,
-        egui::FontId::proportional(22.0),
-    );
-    style.text_styles.insert(
-        egui::TextStyle::Body,
-        egui::FontId::proportional(13.5),
-    );
-    style.text_styles.insert(
-        egui::TextStyle::Button,
-        egui::FontId::proportional(13.0),
-    );
-    style.text_styles.insert(
-        egui::TextStyle::Small,
-        egui::FontId::proportional(11.0),
-    );
+    style.spacing.item_spacing = Vec2::new(10.0, 8.0);
+    style.spacing.button_padding = Vec2::new(12.0, 6.0);
+    style.spacing.interact_size = Vec2::new(40.0, 24.0);
+    style.spacing.combo_width = 120.0;
+    style
+        .text_styles
+        .insert(egui::TextStyle::Heading, egui::FontId::proportional(22.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Body, egui::FontId::proportional(13.5));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Button, egui::FontId::proportional(12.5));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Small, egui::FontId::proportional(11.0));
     ctx.set_style(style);
+}
+
+fn with_alpha(color: Color32, alpha: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |from: u8, to: u8| (from as f32 + (to as f32 - from as f32) * t).round() as u8;
+    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
+}
+
+/// Fills a rounded rectangle with a smooth vertical gradient using a triangle fan.
+fn gradient_rect(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    top: Color32,
+    bottom: Color32,
+) {
+    let r = radius
+        .min(rect.width() / 2.0)
+        .min(rect.height() / 2.0)
+        .max(0.0);
+    let segments = 6;
+    let mut points = Vec::with_capacity(segments * 4 + 4);
+    let arcs = [
+        (egui::pos2(rect.left() + r, rect.top() + r), std::f32::consts::PI, 1.5 * std::f32::consts::PI),
+        (egui::pos2(rect.right() - r, rect.top() + r), 1.5 * std::f32::consts::PI, 2.0 * std::f32::consts::PI),
+        (egui::pos2(rect.right() - r, rect.bottom() - r), 0.0, 0.5 * std::f32::consts::PI),
+        (egui::pos2(rect.left() + r, rect.bottom() - r), 0.5 * std::f32::consts::PI, std::f32::consts::PI),
+    ];
+    for (center, start, end) in arcs {
+        for i in 0..=segments {
+            let t = i as f32 / segments as f32;
+            let angle = start + (end - start) * t;
+            points.push(egui::pos2(
+                center.x + r * angle.cos(),
+                center.y + r * angle.sin(),
+            ));
+        }
+    }
+
+    let height = rect.height().max(1.0);
+    let mut mesh = egui::epaint::Mesh::default();
+    mesh.colored_vertex(rect.center(), lerp_color(top, bottom, 0.5));
+    for point in &points {
+        mesh.colored_vertex(
+            *point,
+            lerp_color(top, bottom, (point.y - rect.top()) / height),
+        );
+    }
+    let count = points.len() as u32;
+    for i in 0..count {
+        mesh.add_triangle(0, 1 + i, 1 + ((i + 1) % count));
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+fn chip(ui: &mut egui::Ui, text: &str, color: Color32) {
+    egui::Frame::none()
+        .fill(with_alpha(color, 30))
+        .rounding(Rounding::same(5.0))
+        .inner_margin(egui::Margin::symmetric(7.0, 3.0))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).color(color).size(9.5).strong());
+        });
+}
+
+fn primary_button(text: &str) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(text.to_string()).color(Color32::WHITE).strong())
+        .fill(ACCENT_DIM)
+        .stroke(Stroke::new(1.0, ACCENT))
+        .rounding(Rounding::same(8.0))
+}
+
+fn ghost_button(text: &str) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(text.to_string()).color(TEXT))
+        .fill(Color32::TRANSPARENT)
+        .stroke(Stroke::new(1.0, BORDER))
+        .rounding(Rounding::same(8.0))
+}
+
+fn loader_color(loader: &str) -> Color32 {
+    match loader {
+        "Fabric" => Color32::from_rgb(216, 195, 152),
+        "Quilt" => Color32::from_rgb(190, 140, 255),
+        "Forge" => Color32::from_rgb(232, 145, 90),
+        "NeoForge" => Color32::from_rgb(240, 180, 90),
+        _ => MUTED,
+    }
 }
 
 struct NebulaApp {
@@ -209,23 +322,114 @@ fn pick_modpack_file() -> Option<String> {
 
 fn nav_item(ui: &mut egui::Ui, page: &mut Page, target: Page, label: &str) {
     let selected = *page == target;
-    let text = RichText::new(label).color(if selected {
+    let width = ui.available_width();
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::click());
+    let hovered = response.hovered();
+
+    let fill = if selected {
+        ACCENT_SOFT
+    } else if hovered {
+        CARD
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, Rounding::same(8.0), fill);
+    if selected {
+        let bar = Rect::from_min_size(
+            egui::pos2(rect.left() + 1.0, rect.center().y - 8.0),
+            Vec2::new(3.0, 16.0),
+        );
+        ui.painter().rect_filled(bar, Rounding::same(1.5), ACCENT);
+    }
+    let color = if selected {
         Color32::WHITE
+    } else if hovered {
+        TEXT
     } else {
         MUTED
-    });
-    let button = egui::Button::new(text)
-        .fill(if selected {
-            Color32::from_rgb(38, 31, 62)
-        } else {
-            Color32::TRANSPARENT
-        })
-        .rounding(Rounding::same(7.0))
-        .min_size(Vec2::new(ui.available_width(), 32.0));
-    if ui.add(button).clicked() {
+    };
+    ui.painter().text(
+        egui::pos2(rect.left() + 15.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(12.5),
+        color,
+    );
+    if response.clicked() {
         *page = target;
     }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
     ui.add_space(2.0);
+}
+
+/// A solid card with a gradient background and optional border.
+fn hero_card<R>(
+    ui: &mut egui::Ui,
+    height: f32,
+    top: Color32,
+    bottom: Color32,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let available = ui.available_rect_before_wrap();
+    let width = available.width();
+    let rect = Rect::from_min_size(available.min, Vec2::new(width, height));
+    gradient_rect(ui.painter(), rect, 14.0, top, bottom);
+    ui.painter().rect_stroke(
+        rect,
+        Rounding::same(14.0),
+        Stroke::new(1.0, with_alpha(ACCENT, 80)),
+    );
+    ui.painter().hline(
+        rect.x_range().shrink(18.0),
+        rect.top() + 1.0,
+        Stroke::new(1.0, with_alpha(Color32::WHITE, 18)),
+    );
+
+    let inner = rect.shrink2(Vec2::new(24.0, 20.0));
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
+        ui.set_min_size(inner.size());
+        add(ui)
+    })
+    .inner
+}
+
+fn instance_card<R>(
+    ui: &mut egui::Ui,
+    height: f32,
+    accent: Option<Color32>,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let available = ui.available_rect_before_wrap();
+    let width = available.width();
+    let rect = Rect::from_min_size(available.min, Vec2::new(width, height));
+    let hovered = ui.rect_contains_pointer(rect);
+
+    let fill = if hovered {
+        Color32::from_rgb(27, 23, 40)
+    } else {
+        CARD
+    };
+    let stroke = Stroke::new(1.0, if hovered { ACCENT_DIM } else { BORDER });
+    ui.painter().rect_filled(rect, Rounding::same(10.0), fill);
+    ui.painter().rect_stroke(rect, Rounding::same(10.0), stroke);
+    if let Some(color) = accent {
+        let bar = Rect::from_min_size(
+            egui::pos2(rect.left() + 1.0, rect.top() + 12.0),
+            Vec2::new(3.0, rect.height() - 24.0),
+        );
+        ui.painter().rect_filled(bar, Rounding::same(1.5), with_alpha(color, 200));
+    }
+
+    let inner = Rect::from_min_max(
+        egui::pos2(rect.left() + 16.0, rect.top() + 10.0),
+        egui::pos2(rect.right() - 12.0, rect.bottom() - 10.0),
+    );
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
+        ui.set_min_size(inner.size());
+        add(ui)
+    })
+    .inner
 }
 
 impl NebulaApp {
@@ -720,52 +924,113 @@ impl NebulaApp {
     }
 
     fn sidebar(&mut self, ctx: &egui::Context) {
+        let (account_name, account_initial) = match &self.session {
+            Some(session) => {
+                let initial = session
+                    .name
+                    .chars()
+                    .next()
+                    .map(|c| c.to_uppercase().to_string())
+                    .unwrap_or_else(|| "?".to_string());
+                (session.name.clone(), initial)
+            }
+            None => ("Not signed in".to_string(), "?".to_string()),
+        };
+
         egui::SidePanel::left("sidebar")
-            .exact_width(168.0)
+            .exact_width(184.0)
             .resizable(false)
             .frame(
                 egui::Frame::none()
                     .fill(PANEL)
-                    .inner_margin(egui::Margin::symmetric(12.0, 14.0)),
+                    .inner_margin(egui::Margin::symmetric(14.0, 16.0)),
             )
             .show(ctx, |ui| {
+                ui.painter().vline(
+                    ui.max_rect().right() + 13.0,
+                    ui.max_rect().y_range(),
+                    Stroke::new(1.0, BORDER),
+                );
+
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("●").color(ACCENT).size(11.0));
-                    ui.label(RichText::new("NEBULA").strong().size(14.0));
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                    let painter = ui.painter();
+                    painter.rect_filled(rect, Rounding::same(9.0), ACCENT_DIM);
+                    painter.rect_stroke(
+                        rect,
+                        Rounding::same(9.0),
+                        Stroke::new(1.0, with_alpha(Color32::WHITE, 40)),
+                    );
+                    painter.circle_stroke(
+                        rect.center(),
+                        8.0,
+                        Stroke::new(1.4, Color32::WHITE),
+                    );
+                    painter.circle_filled(rect.center(), 2.4, Color32::WHITE);
+                    ui.add_space(2.0);
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("NEBULA").strong().size(14.5));
+                        ui.label(RichText::new("LAUNCHER").color(MUTED).size(8.5));
+                    });
                 });
-                ui.add_space(20.0);
+                ui.add_space(22.0);
                 nav_item(ui, &mut self.page, Page::Home, "Home");
                 nav_item(ui, &mut self.page, Page::Mods, "Mods");
                 nav_item(ui, &mut self.page, Page::Settings, "Settings");
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    match &self.session {
-                        Some(session) => {
-                            ui.label(RichText::new(&session.name).size(12.0));
-                            ui.label(
-                                RichText::new("Microsoft account")
-                                    .color(MUTED)
-                                    .size(10.0),
-                            );
-                        }
-                        None => {
-                            ui.label(RichText::new("Not signed in").color(MUTED).size(12.0));
-                            ui.label(
-                                RichText::new("Microsoft account")
-                                    .color(MUTED)
-                                    .size(10.0),
-                            );
-                        }
+                    let width = ui.available_width();
+                    let (rect, _) =
+                        ui.allocate_exact_size(Vec2::new(width, 52.0), Sense::hover());
+                    let painter = ui.painter();
+                    painter.rect_filled(rect, Rounding::same(10.0), CARD);
+                    painter.rect_stroke(
+                        rect,
+                        Rounding::same(10.0),
+                        Stroke::new(1.0, BORDER),
+                    );
+                    let avatar = Rect::from_center_size(
+                        egui::pos2(rect.left() + 25.0, rect.center().y),
+                        Vec2::splat(28.0),
+                    );
+                    painter.rect_filled(avatar, Rounding::same(8.0), ACCENT_SOFT);
+                    painter.text(
+                        avatar.center(),
+                        Align2::CENTER_CENTER,
+                        &account_initial,
+                        FontId::proportional(12.5),
+                        Color32::WHITE,
+                    );
+                    painter.text(
+                        egui::pos2(rect.left() + 46.0, rect.center().y - 8.0),
+                        Align2::LEFT_CENTER,
+                        &account_name,
+                        FontId::proportional(11.5),
+                        TEXT,
+                    );
+                    painter.text(
+                        egui::pos2(rect.left() + 46.0, rect.center().y + 8.0),
+                        Align2::LEFT_CENTER,
+                        "Microsoft account",
+                        FontId::proportional(9.0),
+                        MUTED,
+                    );
+                    if self.session.is_some() {
+                        painter.circle_filled(
+                            egui::pos2(rect.right() - 14.0, rect.center().y),
+                            3.0,
+                            Color32::from_rgb(104, 217, 150),
+                        );
                     }
                 });
             });
     }
 
     fn topbar(&mut self, ctx: &egui::Context) {
-        let title = match self.page {
-            Page::Home => "Home",
-            Page::Mods => "Mods",
-            Page::Settings => "Settings",
+        let (title, subtitle) = match self.page {
+            Page::Home => ("Home", "Play and manage your installations"),
+            Page::Mods => ("Mods", "Extend an instance with Modrinth mods"),
+            Page::Settings => ("Settings", "Runtime and launcher options"),
         };
         let mut sign_in = false;
         let mut sign_out = false;
@@ -774,33 +1039,72 @@ impl NebulaApp {
             .frame(
                 egui::Frame::none()
                     .fill(BG)
-                    .inner_margin(egui::Margin::symmetric(18.0, 10.0)),
+                    .inner_margin(egui::Margin::symmetric(22.0, 12.0)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(title).size(18.0).strong());
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(title).size(19.0).strong());
+                        ui.label(RichText::new(subtitle).color(MUTED).size(10.5));
+                    });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         match &self.session {
                             Some(session) => {
-                                if ui.small_button("Sign out").clicked() {
+                                if ui
+                                    .add(ghost_button("Sign out").small())
+                                    .clicked()
+                                {
                                     sign_out = true;
                                 }
-                                ui.label(RichText::new(&session.name).color(MUTED).size(12.0));
-                                ui.label(RichText::new("●").color(ACCENT).size(9.0));
+                                ui.label(
+                                    RichText::new(&session.name).color(TEXT).size(11.5),
+                                );
+                                let (rect, _) = ui
+                                    .allocate_exact_size(Vec2::splat(24.0), Sense::hover());
+                                let painter = ui.painter();
+                                painter.circle_filled(
+                                    rect.center(),
+                                    11.0,
+                                    ACCENT_SOFT,
+                                );
+                                painter.circle_stroke(
+                                    rect.center(),
+                                    11.0,
+                                    Stroke::new(1.0, ACCENT_DIM),
+                                );
+                                painter.text(
+                                    rect.center(),
+                                    Align2::CENTER_CENTER,
+                                    session
+                                        .name
+                                        .chars()
+                                        .next()
+                                        .map(|c| c.to_uppercase().to_string())
+                                        .unwrap_or_default(),
+                                    FontId::proportional(10.0),
+                                    TEXT,
+                                );
                             }
                             None => {
                                 if self.auth_rx.is_some() {
                                     ui.spinner();
                                     ui.label(
-                                        RichText::new("Signing in...").color(MUTED).size(12.0),
+                                        RichText::new("Signing in...")
+                                            .color(MUTED)
+                                            .size(11.5),
                                     );
-                                } else if ui.button("Sign in").clicked() {
+                                } else if ui.add(primary_button("Sign in")).clicked() {
                                     sign_in = true;
                                 }
                             }
                         }
                     });
                 });
+                ui.painter().hline(
+                    ui.max_rect().x_range().expand(22.0),
+                    ui.max_rect().bottom() + 12.0,
+                    Stroke::new(1.0, BORDER),
+                );
             });
 
         if sign_in {
@@ -815,10 +1119,15 @@ impl NebulaApp {
         egui::TopBottomPanel::bottom("statusbar")
             .frame(
                 egui::Frame::none()
-                    .fill(BG)
-                    .inner_margin(egui::Margin::symmetric(18.0, 6.0)),
+                    .fill(PANEL)
+                    .inner_margin(egui::Margin::symmetric(22.0, 7.0)),
             )
             .show(ctx, |ui| {
+                ui.painter().hline(
+                    ui.max_rect().x_range().expand(22.0),
+                    ui.max_rect().top() - 7.0,
+                    Stroke::new(1.0, BORDER),
+                );
                 ui.horizontal(|ui| {
                     let progress = self.progress.lock().map(|p| p.clone()).unwrap_or_default();
                     let shown = if self.busy && !progress.is_empty() {
@@ -826,12 +1135,15 @@ impl NebulaApp {
                     } else {
                         self.status.clone()
                     };
-                    ui.label(RichText::new(shown).color(MUTED).size(11.0));
+                    if self.busy {
+                        ui.spinner();
+                    }
+                    ui.label(RichText::new(shown).color(MUTED).size(10.5));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
-                                .color(MUTED)
-                                .size(10.0),
+                            RichText::new(format!("NEBULA v{}", env!("CARGO_PKG_VERSION")))
+                                .color(Color32::from_rgb(110, 104, 132))
+                                .size(9.5),
                         );
                     });
                 });
@@ -901,41 +1213,83 @@ impl NebulaApp {
     }
 
     fn home_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.add_space(4.0);
+        ui.add_space(2.0);
         let mut play = false;
         let mut install = false;
+        let selected = self.selected_version_id();
+        let selected_loader = self.loader_label();
 
-        egui::Frame::none()
-            .fill(Color32::from_rgb(31, 24, 56))
-            .rounding(Rounding::same(12.0))
-            .inner_margin(egui::Margin::same(20.0))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.set_min_height(148.0);
-                ui.label(RichText::new("FEATURED INSTALLATION").color(MUTED).size(9.0));
-                ui.add_space(6.0);
-                ui.label(RichText::new("Minecraft").size(30.0).strong());
-                let subtitle = match self.selected_version_id() {
+        hero_card(
+            ui,
+            176.0,
+            Color32::from_rgb(48, 35, 88),
+            Color32::from_rgb(23, 18, 40),
+            |ui| {
+                let card = ui.max_rect();
+                let center = egui::pos2(card.right() - 70.0, card.center().y - 4.0);
+                let painter = ui.painter();
+                painter.circle_stroke(
+                    center,
+                    54.0,
+                    Stroke::new(1.0, with_alpha(ACCENT, 55)),
+                );
+                painter.circle_stroke(
+                    center,
+                    34.0,
+                    Stroke::new(1.0, with_alpha(ACCENT, 34)),
+                );
+                painter.circle_filled(center, 5.0, with_alpha(ACCENT, 170));
+                painter.circle_filled(
+                    egui::pos2(center.x + 44.0, center.y - 32.0),
+                    2.5,
+                    with_alpha(Color32::WHITE, 130),
+                );
+                painter.circle_filled(
+                    egui::pos2(center.x - 49.0, center.y + 22.0),
+                    1.8,
+                    with_alpha(ACCENT, 110),
+                );
+
+                ui.label(
+                    RichText::new("FEATURED INSTALLATION")
+                        .color(ACCENT)
+                        .size(9.0)
+                        .strong(),
+                );
+                ui.add_space(7.0);
+                ui.label(RichText::new("Minecraft").size(34.0).strong());
+                ui.add_space(2.0);
+                match &selected {
                     Some(version) => {
-                        format!("Java Edition · {version} · {}", self.loader_label())
+                        ui.horizontal(|ui| {
+                            chip(ui, version, Color32::from_rgb(193, 185, 216));
+                            chip(ui, &selected_loader, loader_color(&selected_loader));
+                        });
                     }
-                    None => "Java Edition · choose a version below".to_string(),
-                };
-                ui.label(RichText::new(subtitle).color(MUTED).size(12.0));
-                ui.add_space(16.0);
+                    None => {
+                        ui.label(
+                            RichText::new("Choose a version below to begin")
+                                .color(MUTED)
+                                .size(11.5),
+                        );
+                    }
+                }
+                ui.add_space(15.0);
                 ui.horizontal(|ui| {
                     let can = !self.busy && self.selected_version.is_some();
-                    let play_button = egui::Button::new(RichText::new("Play").color(Color32::WHITE))
-                        .fill(ACCENT)
-                        .rounding(Rounding::same(7.0))
-                        .min_size(Vec2::new(92.0, 30.0));
-                    if ui.add_enabled(can, play_button).clicked() {
+                    if ui
+                        .add_enabled(
+                            can,
+                            primary_button("Play").min_size(Vec2::new(104.0, 32.0)),
+                        )
+                        .clicked()
+                    {
                         play = true;
                     }
                     if ui
                         .add_enabled(
                             can,
-                            egui::Button::new("Install").min_size(Vec2::new(78.0, 30.0)),
+                            ghost_button("Install").min_size(Vec2::new(88.0, 32.0)),
                         )
                         .clicked()
                     {
@@ -945,7 +1299,8 @@ impl NebulaApp {
                         ui.spinner();
                     }
                 });
-            });
+            },
+        );
 
         if install {
             self.start_install(false, ctx.clone());
@@ -954,33 +1309,46 @@ impl NebulaApp {
             self.start_install(true, ctx.clone());
         }
 
-        ui.add_space(10.0);
+        ui.add_space(12.0);
         let mut refresh = false;
         egui::Frame::none()
             .fill(CARD)
-            .rounding(Rounding::same(9.0))
-            .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+            .stroke(Stroke::new(1.0, BORDER))
+            .rounding(Rounding::same(10.0))
+            .inner_margin(egui::Margin::symmetric(16.0, 8.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Version").color(MUTED).size(11.0));
+                    ui.label(
+                        RichText::new("VERSION")
+                            .color(MUTED)
+                            .size(9.5)
+                            .strong(),
+                    );
                     let selected_label = self
                         .selected_version
                         .and_then(|i| self.versions.get(i))
                         .map(|v| v.id.clone())
                         .unwrap_or_else(|| "Select".to_string());
                     egui::ComboBox::from_id_salt("version")
-                        .selected_text(selected_label)
+                        .width(110.0)
+                        .selected_text(RichText::new(selected_label).size(12.0))
                         .show_ui(ui, |ui| {
                             for (i, version) in self.versions.iter().enumerate() {
                                 ui.selectable_value(&mut self.selected_version, Some(i), &version.id);
                             }
                         });
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("Loader").color(MUTED).size(11.0));
+                    ui.add_space(14.0);
+                    ui.label(
+                        RichText::new("LOADER")
+                            .color(MUTED)
+                            .size(9.5)
+                            .strong(),
+                    );
                     let loader_label = self.loader_label();
                     let loader_before = self.selected_loader;
                     egui::ComboBox::from_id_salt("loader")
-                        .selected_text(loader_label)
+                        .width(110.0)
+                        .selected_text(RichText::new(loader_label).size(12.0))
                         .show_ui(ui, |ui| {
                             for (i, loader) in self.loaders.iter().enumerate() {
                                 ui.selectable_value(&mut self.selected_loader, i, loader);
@@ -991,7 +1359,7 @@ impl NebulaApp {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .add_enabled(!self.loading_versions, egui::Button::new("Refresh"))
+                            .add_enabled(!self.loading_versions, ghost_button("Refresh").small())
                             .clicked()
                         {
                             refresh = true;
@@ -1011,8 +1379,9 @@ impl NebulaApp {
             let mut sign_in = false;
             egui::Frame::none()
                 .fill(CARD)
-                .rounding(Rounding::same(9.0))
-                .inner_margin(egui::Margin::same(16.0))
+                .stroke(Stroke::new(1.0, BORDER))
+                .rounding(Rounding::same(10.0))
+                .inner_margin(egui::Margin::same(18.0))
                 .show(ui, |ui| {
                     ui.label(RichText::new("Sign in to Nebula").size(16.0).strong());
                     ui.label(
@@ -1026,8 +1395,7 @@ impl NebulaApp {
                     if ui
                         .add_enabled(
                             self.auth_rx.is_none(),
-                            egui::Button::new(RichText::new("Connect with Microsoft").color(Color32::WHITE))
-                                .fill(ACCENT),
+                            primary_button("Connect with Microsoft"),
                         )
                         .clicked()
                     {
@@ -1051,19 +1419,22 @@ impl NebulaApp {
             }
         }
 
-        ui.add_space(16.0);
+        ui.add_space(18.0);
         let mut open_import = false;
         let mut refresh_instances = false;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Installs").size(15.0).strong());
+            if !self.instances.is_empty() {
+                chip(ui, &self.instances.len().to_string(), MUTED);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .add_enabled(!self.busy, egui::Button::new("Import modpack").small())
+                    .add_enabled(!self.busy, primary_button("Import modpack").small())
                     .clicked()
                 {
                     open_import = true;
                 }
-                if ui.small_button("Refresh").clicked() {
+                if ui.add(ghost_button("Refresh").small()).clicked() {
                     refresh_instances = true;
                 }
             });
@@ -1076,43 +1447,73 @@ impl NebulaApp {
         }
         ui.add_space(4.0);
         if self.instances.is_empty() {
-            ui.label(
-                RichText::new("No instances yet. Install a version above or import a modpack.")
-                    .color(MUTED)
-                    .size(12.0),
-            );
+            egui::Frame::none()
+                .fill(CARD)
+                .stroke(Stroke::new(1.0, BORDER))
+                .rounding(Rounding::same(10.0))
+                .inner_margin(egui::Margin::same(18.0))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new("No instances yet")
+                            .size(13.0)
+                            .strong(),
+                    );
+                    ui.label(
+                        RichText::new(
+                            "Install a version above or import a modpack to get started.",
+                        )
+                        .color(MUTED)
+                        .size(11.5),
+                    );
+                });
         } else {
             let mut play_instance: Option<String> = None;
             for inst in &self.instances {
                 let path = launch::instance_dir(&inst.dir).ok();
-                egui::Frame::none()
-                    .fill(CARD)
-                    .rounding(Rounding::same(8.0))
-                    .inner_margin(egui::Margin::symmetric(12.0, 8.0))
-                    .show(ui, |ui| {
+                let loader = if inst.loader_version.is_empty() {
+                    inst.loader.clone()
+                } else {
+                    format!("{} {}", inst.loader, inst.loader_version)
+                };
+                instance_card(
+                    ui,
+                    66.0,
+                    if inst.modpack.is_some() { Some(ACCENT) } else { None },
+                    |ui| {
                         ui.horizontal(|ui| {
+                            let (icon, _) =
+                                ui.allocate_exact_size(Vec2::splat(38.0), Sense::hover());
+                            let painter = ui.painter();
+                            painter.rect_filled(
+                                icon,
+                                Rounding::same(9.0),
+                                with_alpha(loader_color(&inst.loader), 26),
+                            );
+                            painter.text(
+                                icon.center(),
+                                Align2::CENTER_CENTER,
+                                inst.loader.chars().next().unwrap_or('?'),
+                                FontId::proportional(15.0),
+                                loader_color(&inst.loader),
+                            );
+                            ui.add_space(4.0);
                             ui.vertical(|ui| {
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new(&inst.name).size(13.0));
+                                    ui.label(
+                                        RichText::new(&inst.name).size(13.0).strong(),
+                                    );
                                     if inst.modpack.is_some() {
-                                        ui.label(
-                                            RichText::new("MODPACK").color(ACCENT).size(9.0),
-                                        );
+                                        chip(ui, "MODPACK", ACCENT);
                                     }
                                 });
-                                let loader = if inst.loader_version.is_empty() {
-                                    inst.loader.clone()
-                                } else {
-                                    format!("{} {}", inst.loader, inst.loader_version)
-                                };
-                                ui.label(
-                                    RichText::new(format!(
-                                        "Minecraft {} · {}",
-                                        inst.mc_version, loader
-                                    ))
-                                    .color(MUTED)
-                                    .size(10.5),
-                                );
+                                ui.horizontal(|ui| {
+                                    chip(
+                                        ui,
+                                        &format!("MC {}", inst.mc_version),
+                                        Color32::from_rgb(172, 165, 194),
+                                    );
+                                    chip(ui, &loader, loader_color(&inst.loader));
+                                });
                             });
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -1120,22 +1521,26 @@ impl NebulaApp {
                                     if ui
                                         .add_enabled(
                                             !self.busy,
-                                            egui::Button::new("Play").small(),
+                                            primary_button("Play").small(),
                                         )
                                         .clicked()
                                     {
                                         play_instance = Some(inst.dir.clone());
                                     }
                                     if let Some(path) = &path {
-                                        if ui.small_button("Open folder").clicked() {
+                                        if ui
+                                            .add(ghost_button("Open folder").small())
+                                            .clicked()
+                                        {
                                             open_path(path);
                                         }
                                     }
                                 },
                             );
                         });
-                    });
-                ui.add_space(5.0);
+                    },
+                );
+                ui.add_space(6.0);
             }
             if let Some(dir) = play_instance {
                 self.start_instance(dir, ctx.clone());

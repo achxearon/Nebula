@@ -2,4 +2,4 @@
   <img src="assets/banner.svg" alt="Nebula banner" width="100%">
 </p>
 
-A Minecraft launcher written in Rust.
+A fast, lightweight Minecraft launcher written in Rust, with Microsoft sign-in, Modrinth support, and mod loaders.

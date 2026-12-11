@@ -1,0 +1,522 @@
+use anyhow::{bail, Context, Result};
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::sync::{Arc, Mutex};
+
+use crate::mojang;
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct VersionMeta {
+    pub id: String,
+    #[serde(rename = "mainClass")]
+    pub main_class: String,
+    #[serde(rename = "assetIndex")]
+    pub asset_index: AssetIndex,
+    pub assets: String,
+    pub downloads: Downloads,
+    pub libraries: Vec<Library>,
+    #[serde(default)]
+    pub arguments: Option<Arguments>,
+    #[serde(rename = "minecraftArguments", default)]
+    pub minecraft_arguments: Option<String>,
+    #[serde(rename = "javaVersion", default)]
+    #[allow(dead_code)] // used by Java auto-detection (task 6)
+    pub java_version: Option<JavaVersion>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct JavaVersion {
+    #[serde(rename = "majorVersion")]
+    pub major_version: u32,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct AssetIndex {
+    pub id: String,
+    pub url: String,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct Downloads {
+    pub client: Download,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct Download {
+    pub url: String,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct Library {
+    pub name: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub downloads: Option<LibraryDownloads>,
+    #[serde(default)]
+    pub rules: Vec<Rule>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct LibraryDownloads {
+    #[serde(default)]
+    pub artifact: Option<Artifact>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct Artifact {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub url: String,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct Rule {
+    pub action: String,
+    #[serde(default)]
+    pub os: Option<OsRule>,
+    #[serde(default)]
+    pub features: Option<HashMap<String, bool>>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct OsRule {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub arch: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct Arguments {
+    #[serde(default)]
+    pub game: Vec<Value>,
+    #[serde(default)]
+    pub jvm: Vec<Value>,
+}
+
+#[derive(Clone)]
+pub struct LaunchPlan {
+    pub version_id: String,
+    pub java: String,
+    pub main_class: String,
+    pub classpath: String,
+    pub game_dir: PathBuf,
+    pub assets_dir: PathBuf,
+    pub asset_index: String,
+    pub libraries_dir: PathBuf,
+    pub username: String,
+    pub uuid: String,
+    pub access_token: String,
+    pub user_type: String,
+    pub arguments: Option<Arguments>,
+    pub minecraft_arguments: Option<String>,
+}
+
+pub fn data_dir() -> Result<PathBuf> {
+    if let Some(dir) = std::env::var_os("NEBULA_DATA_DIR") {
+        return Ok(PathBuf::from(dir));
+    }
+    let dirs = directories::ProjectDirs::from("dev", "nebula", "Nebula")
+        .context("could not determine data directory")?;
+    Ok(dirs.data_dir().to_path_buf())
+}
+
+pub fn instance_dir(version_id: &str) -> Result<PathBuf> {
+    Ok(data_dir()?.join("instances").join(version_id))
+}
+
+pub fn libraries_dir() -> Result<PathBuf> {
+    Ok(data_dir()?.join("libraries"))
+}
+
+pub fn fetch_version_json(entry: &mojang::VersionEntry) -> Result<Value> {
+    let resp = reqwest::blocking::get(&entry.url)
+        .context("failed to fetch version metadata")?
+        .error_for_status()
+        .context("version metadata returned an error")?;
+    resp.json().context("failed to parse version metadata")
+}
+
+pub fn version_meta_from_json(json: &Value) -> Result<VersionMeta> {
+    serde_json::from_value(json.clone()).context("failed to parse version metadata")
+}
+
+pub fn fetch_version_meta(entry: &mojang::VersionEntry) -> Result<VersionMeta> {
+    version_meta_from_json(&fetch_version_json(entry)?)
+}
+
+/// Maven coordinate to relative path: group:artifact:version[:classifier][@ext].
+pub fn maven_rel_path(coord: &str) -> Option<String> {
+    let (base, ext) = match coord.split_once('@') {
+        Some((b, e)) => (b, e),
+        None => (coord, "jar"),
+    };
+    let parts: Vec<&str> = base.split(':').collect();
+    if parts.len() < 3 {
+        return None;
+    }
+    let (group, artifact, version) = (parts[0], parts[1], parts[2]);
+    let classifier = parts.get(3).copied();
+    let mut file = format!("{artifact}-{version}");
+    if let Some(c) = classifier {
+        file.push('-');
+        file.push_str(c);
+    }
+    file.push('.');
+    file.push_str(ext);
+    Some(format!(
+        "{}/{}/{}/{}",
+        group.replace('.', "/"),
+        artifact,
+        version,
+        file
+    ))
+}
+
+pub fn ensure_client_jar(meta: &VersionMeta) -> Result<PathBuf> {
+    let versions_dir = data_dir()?.join("versions").join(&meta.id);
+    fs::create_dir_all(&versions_dir).context("failed to create versions dir")?;
+    let path = versions_dir.join(format!("{}.jar", meta.id));
+    download_file(&meta.downloads.client.url, &path)?;
+    Ok(path)
+}
+
+fn set_progress(progress: &Mutex<String>, msg: String) {
+    if let Ok(mut p) = progress.lock() {
+        *p = msg;
+    }
+}
+
+pub(crate) fn download_file(url: &str, dest: &Path) -> Result<()> {
+    if dest.exists() {
+        return Ok(());
+    }
+    if url.is_empty() {
+        bail!("cannot download {}: missing URL", dest.display());
+    }
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).context("failed to create download dir")?;
+    }
+    let bytes = reqwest::blocking::get(url)
+        .with_context(|| format!("failed to download {url}"))?
+        .error_for_status()
+        .with_context(|| format!("download returned an error: {url}"))?
+        .bytes()
+        .context("failed to read download bytes")?;
+    let mut f = fs::File::create(dest).context("failed to create file")?;
+    f.write_all(&bytes).context("failed to write file")?;
+    Ok(())
+}
+
+fn feature_enabled(_name: &str) -> bool {
+    false
+}
+
+pub fn rules_allow(rules: &[Rule]) -> bool {
+    if rules.is_empty() {
+        return true;
+    }
+    let mut allowed = false;
+    for rule in rules {
+        let os_ok = match &rule.os {
+            None => true,
+            Some(os) => {
+                let name_ok = match os.name.as_deref() {
+                    Some("linux") => true,
+                    Some(_) => false,
+                    None => true,
+                };
+                let arch_ok = match os.arch.as_deref() {
+                    Some("x86") => cfg!(target_arch = "x86"),
+                    Some("x86_64") | Some("amd64") => cfg!(target_arch = "x86_64"),
+                    Some("arm64") | Some("aarch64") => cfg!(target_arch = "aarch64"),
+                    _ => true,
+                };
+                name_ok && arch_ok
+            }
+        };
+        let features_ok = match &rule.features {
+            None => true,
+            Some(features) => features
+                .iter()
+                .all(|(k, wanted)| feature_enabled(k) == *wanted),
+        };
+        if os_ok && features_ok {
+            allowed = rule.action == "allow";
+        }
+    }
+    allowed
+}
+
+fn library_artifact(lib: &Library) -> Option<Artifact> {
+    if let Some(artifact) = lib.downloads.as_ref().and_then(|d| d.artifact.clone()) {
+        if !artifact.path.is_empty() {
+            return Some(artifact);
+        }
+    }
+    let path = maven_rel_path(&lib.name)?;
+    let base = lib.url.as_deref()?;
+    let url = format!("{}/{}", base.trim_end_matches('/'), path);
+    Some(Artifact { path, url })
+}
+
+pub fn install(meta: &VersionMeta, progress: Arc<Mutex<String>>) -> Result<LaunchPlan> {
+    let base = data_dir()?;
+    let libraries_dir = base.join("libraries");
+    let assets_dir = base.join("assets");
+    let game_dir = instance_dir(&meta.id)?;
+    fs::create_dir_all(&game_dir).context("failed to create instance dir")?;
+
+    set_progress(&progress, format!("Downloading client {}...", meta.id));
+    let client_path = ensure_client_jar(meta)?;
+
+    let libs: Vec<Artifact> = meta
+        .libraries
+        .iter()
+        .filter(|l| rules_allow(&l.rules))
+        .filter_map(library_artifact)
+        .collect();
+
+    let total = libs.len();
+    for (i, art) in libs.iter().enumerate() {
+        if art.url.is_empty() {
+            continue; // generated locally by loader installers
+        }
+        set_progress(&progress, format!("Libraries {}/{}...", i + 1, total));
+        download_file(&art.url, &libraries_dir.join(&art.path))?;
+    }
+
+    set_progress(&progress, "Downloading asset index...".to_string());
+    let index_path = assets_dir
+        .join("indexes")
+        .join(format!("{}.json", meta.asset_index.id));
+    download_file(&meta.asset_index.url, &index_path)?;
+
+    let index_text = fs::read_to_string(&index_path).context("failed to read asset index")?;
+    let index_json: Value =
+        serde_json::from_str(&index_text).context("failed to parse asset index")?;
+    let objects = index_json
+        .get("objects")
+        .and_then(|o| o.as_object())
+        .context("asset index missing objects")?;
+
+    let hashes: Vec<String> = objects
+        .values()
+        .filter_map(|v| v.get("hash")?.as_str().map(str::to_string))
+        .collect();
+    let total_assets = hashes.len();
+    let done = Arc::new(Mutex::new(0usize));
+    let chunk_size = (total_assets / 4).max(1);
+    let mut handles = Vec::new();
+    for chunk in hashes.chunks(chunk_size) {
+        let chunk = chunk.to_vec();
+        let assets_dir = assets_dir.clone();
+        let progress = progress.clone();
+        let done = done.clone();
+        handles.push(std::thread::spawn(move || -> Result<()> {
+            for hash in chunk {
+                if hash.len() < 2 {
+                    continue;
+                }
+                let prefix = &hash[0..2];
+                let url = format!("https://resources.download.minecraft.net/{prefix}/{hash}");
+                let dest = assets_dir.join("objects").join(prefix).join(&hash);
+                download_file(&url, &dest)?;
+                let mut d = match done.lock() {
+                    Ok(d) => d,
+                    Err(_) => continue,
+                };
+                *d += 1;
+                if *d % 100 == 0 {
+                    set_progress(&progress, format!("Assets {}/{}...", *d, total_assets));
+                }
+            }
+            Ok(())
+        }));
+    }
+    for h in handles {
+        h.join()
+            .map_err(|_| anyhow::anyhow!("asset download thread panicked"))??;
+    }
+
+    set_progress(&progress, "Install complete.".to_string());
+
+    let mut cp_entries: Vec<PathBuf> = libs
+        .iter()
+        .map(|a| libraries_dir.join(&a.path))
+        .collect();
+    cp_entries.push(client_path);
+    let classpath = cp_entries
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join(":");
+
+    Ok(LaunchPlan {
+        version_id: meta.id.clone(),
+        java: "java".to_string(),
+        main_class: meta.main_class.clone(),
+        classpath,
+        game_dir,
+        assets_dir,
+        asset_index: meta.asset_index.id.clone(),
+        libraries_dir,
+        // Offline placeholder; main replaces these when a session is available.
+        username: "Player".to_string(),
+        uuid: "00000000-0000-0000-0000-000000000000".to_string(),
+        access_token: "0".to_string(),
+        user_type: "legacy".to_string(),
+        arguments: meta.arguments.clone(),
+        minecraft_arguments: meta.minecraft_arguments.clone(),
+    })
+}
+
+/// Replaces `${name}` placeholders in launcher arguments.
+pub fn subst(input: &str, vars: &HashMap<String, String>) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        match after.find('}') {
+            Some(end) => {
+                let key = &after[..end];
+                match vars.get(key) {
+                    Some(value) => out.push_str(value),
+                    None => out.push_str(&rest[start..start + 2 + end + 1]),
+                }
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push_str(&rest[start..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn expand_values(values: &[Value], vars: &HashMap<String, String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for value in values {
+        match value {
+            Value::String(s) => out.push(subst(s, vars)),
+            Value::Object(obj) => {
+                let rules: Vec<Rule> = obj
+                    .get("rules")
+                    .and_then(|r| serde_json::from_value(r.clone()).ok())
+                    .unwrap_or_default();
+                if !rules_allow(&rules) {
+                    continue;
+                }
+                match obj.get("value") {
+                    Some(Value::String(s)) => out.push(subst(s, vars)),
+                    Some(Value::Array(items)) => {
+                        for item in items {
+                            if let Some(s) = item.as_str() {
+                                out.push(subst(s, vars));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn split_legacy(arguments: &str) -> Vec<String> {
+    arguments
+        .split_whitespace()
+        .map(str::to_string)
+        .collect()
+}
+
+pub fn launch(plan: &LaunchPlan) -> Result<Child> {
+    let natives_dir = plan.game_dir.join("natives");
+    fs::create_dir_all(&natives_dir).context("failed to create natives dir")?;
+
+    let mut vars = HashMap::new();
+    vars.insert("classpath".to_string(), plan.classpath.clone());
+    vars.insert("classpath_separator".to_string(), ":".to_string());
+    vars.insert(
+        "library_directory".to_string(),
+        plan.libraries_dir.to_string_lossy().to_string(),
+    );
+    vars.insert(
+        "natives_directory".to_string(),
+        natives_dir.to_string_lossy().to_string(),
+    );
+    vars.insert("launcher_name".to_string(), "nebula".to_string());
+    vars.insert(
+        "launcher_version".to_string(),
+        env!("CARGO_PKG_VERSION").to_string(),
+    );
+    vars.insert("auth_player_name".to_string(), plan.username.clone());
+    vars.insert("version_name".to_string(), plan.version_id.clone());
+    vars.insert(
+        "game_directory".to_string(),
+        plan.game_dir.to_string_lossy().to_string(),
+    );
+    vars.insert(
+        "assets_root".to_string(),
+        plan.assets_dir.to_string_lossy().to_string(),
+    );
+    vars.insert("assets_index_name".to_string(), plan.asset_index.clone());
+    vars.insert("auth_uuid".to_string(), plan.uuid.clone());
+    vars.insert("auth_access_token".to_string(), plan.access_token.clone());
+    vars.insert("auth_xuid".to_string(), String::new());
+    vars.insert("clientid".to_string(), String::new());
+    vars.insert("user_type".to_string(), plan.user_type.clone());
+    vars.insert("version_type".to_string(), "release".to_string());
+    vars.insert("resolution_width".to_string(), "854".to_string());
+    vars.insert("resolution_height".to_string(), "480".to_string());
+
+    let (jvm_args, game_args) = match &plan.arguments {
+        Some(args) => (expand_values(&args.jvm, &vars), expand_values(&args.game, &vars)),
+        None => (
+            Vec::new(),
+            split_legacy(plan.minecraft_arguments.as_deref().unwrap_or("")),
+        ),
+    };
+
+    let has_classpath = jvm_args
+        .iter()
+        .any(|a| a == "-cp" || a == "-classpath" || a.starts_with("-cp="));
+    let has_library_path = jvm_args
+        .iter()
+        .any(|a| a.starts_with("-Djava.library.path"));
+
+    let mut cmd = Command::new(&plan.java);
+    cmd.arg("-Xms512M")
+        .arg("-Xmx2G")
+        .arg("-XX:+UseG1GC")
+        .arg("-XX:+UnlockExperimentalVMOptions")
+        .arg("-XX:G1NewSizePercent=20")
+        .arg("-XX:G1ReservePercent=20")
+        .arg("-XX:MaxGCPauseMillis=50")
+        .arg("-XX:G1HeapRegionSize=32M");
+    cmd.args(&jvm_args);
+    if !has_classpath {
+        cmd.arg("-cp").arg(&plan.classpath);
+    }
+    if !has_library_path {
+        cmd.arg(format!("-Djava.library.path={}", natives_dir.display()));
+    }
+    cmd.arg(&plan.main_class);
+    cmd.args(&game_args);
+    cmd.current_dir(&plan.game_dir);
+
+    let child = cmd.spawn().context("failed to launch java")?;
+    Ok(child)
+}

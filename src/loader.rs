@@ -39,7 +39,7 @@ impl Loader {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Vanilla => "Vanilla",
             Self::Fabric => "Fabric",
@@ -95,29 +95,41 @@ fn get_text(client: &reqwest::blocking::Client, url: &str) -> Result<String> {
         .with_context(|| format!("failed to read response from {url}"))
 }
 
-fn meta_profile(client: &reqwest::blocking::Client, base: &str, mc: &str) -> Result<Value> {
-    let list = get_json(client, &format!("{base}/versions/loader/{mc}"))?;
-    let entries = list
-        .as_array()
-        .context("unexpected loader metadata format")?;
-    let stable = entries.iter().find(|e| {
-        e.get("loader")
-            .and_then(|l| l.get("stable"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-    });
-    let chosen = stable
-        .or_else(|| entries.first())
-        .context("no loader builds available for this Minecraft version")?;
-    let version = chosen
-        .get("loader")
-        .and_then(|l| l.get("version"))
-        .and_then(Value::as_str)
-        .context("loader metadata is missing the loader version")?;
-    get_json(
+fn meta_profile(
+    client: &reqwest::blocking::Client,
+    base: &str,
+    mc: &str,
+    loader_version: Option<&str>,
+) -> Result<(Value, String)> {
+    let version = match loader_version {
+        Some(version) => version.to_string(),
+        None => {
+            let list = get_json(client, &format!("{base}/versions/loader/{mc}"))?;
+            let entries = list
+                .as_array()
+                .context("unexpected loader metadata format")?;
+            let stable = entries.iter().find(|e| {
+                e.get("loader")
+                    .and_then(|l| l.get("stable"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            });
+            let chosen = stable
+                .or_else(|| entries.first())
+                .context("no loader builds available for this Minecraft version")?;
+            chosen
+                .get("loader")
+                .and_then(|l| l.get("version"))
+                .and_then(Value::as_str)
+                .context("loader metadata is missing the loader version")?
+                .to_string()
+        }
+    };
+    let profile = get_json(
         client,
         &format!("{base}/versions/loader/{mc}/{version}/profile/json"),
-    )
+    )?;
+    Ok((profile, version))
 }
 
 fn xml_versions(xml: &str) -> Vec<String> {
@@ -404,16 +416,29 @@ fn run_processors(
     Ok(())
 }
 
+fn normalize_forge_version(mc: &str, version: &str) -> String {
+    let prefix = format!("{mc}-");
+    if version.starts_with(&prefix) {
+        version.to_string()
+    } else {
+        format!("{prefix}{version}")
+    }
+}
+
 fn installer_profile(
     loader: Loader,
     mc: &str,
     base: &VersionMeta,
+    loader_version: Option<&str>,
     progress: &Arc<Mutex<String>>,
-) -> Result<(Value, Vec<Value>)> {
+) -> Result<(Value, Vec<Value>, String)> {
     let client = http()?;
     let (version, url, file) = match loader {
         Loader::Forge => {
-            let version = forge_version(&client, mc)?;
+            let version = match loader_version {
+                Some(version) => normalize_forge_version(mc, version),
+                None => forge_version(&client, mc)?,
+            };
             (
                 version.clone(),
                 format!("{FORGE_MAVEN}/net/minecraftforge/forge/{version}/forge-{version}-installer.jar"),
@@ -421,7 +446,10 @@ fn installer_profile(
             )
         }
         Loader::NeoForge => {
-            let version = neoforge_version(&client, mc)?;
+            let version = match loader_version {
+                Some(version) => version.to_string(),
+                None => neoforge_version(&client, mc)?,
+            };
             (
                 version.clone(),
                 format!("{NEOFORGE_MAVEN}/net/neoforged/neoforge/{version}/neoforge-{version}-installer.jar"),
@@ -514,7 +542,7 @@ fn installer_profile(
         }
     }
 
-    Ok((version_json, libs))
+    Ok((version_json, libs, version))
 }
 
 fn lib_key(name: &str) -> String {
@@ -600,25 +628,44 @@ fn merge(base: &Value, extra: &Value) -> Result<Value> {
     Ok(out)
 }
 
+#[allow(dead_code)] // used by manual loader tests and future callers
 pub fn install(
     loader: Loader,
     base_json: &Value,
     base: &VersionMeta,
     progress: &Arc<Mutex<String>>,
 ) -> Result<VersionMeta> {
-    let (extra, profile_libs) = match loader {
-        Loader::Vanilla => return Ok(base.clone()),
+    install_exact(loader, base_json, base, None, progress).map(|(meta, _)| meta)
+}
+
+/// Installs a specific loader version, as required by modpacks. Returns the merged
+/// version metadata and the resolved loader version.
+pub fn install_exact(
+    loader: Loader,
+    base_json: &Value,
+    base: &VersionMeta,
+    loader_version: Option<&str>,
+    progress: &Arc<Mutex<String>>,
+) -> Result<(VersionMeta, String)> {
+    let (extra, profile_libs, resolved) = match loader {
+        Loader::Vanilla => return Ok((base.clone(), String::new())),
         Loader::Fabric => {
             set_progress(progress, format!("Resolving Fabric for {}...", base.id));
             let client = http()?;
-            (meta_profile(&client, FABRIC_META, &base.id)?, Vec::new())
+            let (profile, version) =
+                meta_profile(&client, FABRIC_META, &base.id, loader_version)?;
+            (profile, Vec::new(), version)
         }
         Loader::Quilt => {
             set_progress(progress, format!("Resolving Quilt for {}...", base.id));
             let client = http()?;
-            (meta_profile(&client, QUILT_META, &base.id)?, Vec::new())
+            let (profile, version) =
+                meta_profile(&client, QUILT_META, &base.id, loader_version)?;
+            (profile, Vec::new(), version)
         }
-        Loader::Forge | Loader::NeoForge => installer_profile(loader, &base.id, base, progress)?,
+        Loader::Forge | Loader::NeoForge => {
+            installer_profile(loader, &base.id, base, loader_version, progress)?
+        }
     };
 
     let mut extra = extra;
@@ -644,7 +691,7 @@ pub fn install(
     let merged = merge(base_json, &extra)?;
     let meta: VersionMeta =
         serde_json::from_value(merged).context("failed to parse merged loader version")?;
-    Ok(meta)
+    Ok((meta, resolved))
 }
 
 #[cfg(test)]

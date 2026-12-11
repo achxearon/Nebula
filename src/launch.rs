@@ -105,6 +105,7 @@ pub struct Arguments {
 pub struct LaunchPlan {
     pub version_id: String,
     pub java: String,
+    pub memory_mb: u32,
     pub main_class: String,
     pub classpath: String,
     pub game_dir: PathBuf,
@@ -137,7 +138,11 @@ pub fn libraries_dir() -> Result<PathBuf> {
 }
 
 pub fn fetch_version_json(entry: &mojang::VersionEntry) -> Result<Value> {
-    let resp = reqwest::blocking::get(&entry.url)
+    fetch_json_url(&entry.url)
+}
+
+pub fn fetch_json_url(url: &str) -> Result<Value> {
+    let resp = reqwest::blocking::get(url)
         .context("failed to fetch version metadata")?
         .error_for_status()
         .context("version metadata returned an error")?;
@@ -268,10 +273,20 @@ fn library_artifact(lib: &Library) -> Option<Artifact> {
 }
 
 pub fn install(meta: &VersionMeta, progress: Arc<Mutex<String>>) -> Result<LaunchPlan> {
+    install_into(meta, &meta.id, progress)
+}
+
+/// Installs the version into a named instance directory instead of the default
+/// one named after the Minecraft version.
+pub fn install_into(
+    meta: &VersionMeta,
+    instance_name: &str,
+    progress: Arc<Mutex<String>>,
+) -> Result<LaunchPlan> {
     let base = data_dir()?;
     let libraries_dir = base.join("libraries");
     let assets_dir = base.join("assets");
-    let game_dir = instance_dir(&meta.id)?;
+    let game_dir = instance_dir(instance_name)?;
     fs::create_dir_all(&game_dir).context("failed to create instance dir")?;
 
     set_progress(&progress, format!("Downloading client {}...", meta.id));
@@ -362,6 +377,7 @@ pub fn install(meta: &VersionMeta, progress: Arc<Mutex<String>>) -> Result<Launc
     Ok(LaunchPlan {
         version_id: meta.id.clone(),
         java: "java".to_string(),
+        memory_mb: 2048,
         main_class: meta.main_class.clone(),
         classpath,
         game_dir,
@@ -499,7 +515,7 @@ pub fn launch(plan: &LaunchPlan) -> Result<Child> {
 
     let mut cmd = Command::new(&plan.java);
     cmd.arg("-Xms512M")
-        .arg("-Xmx2G")
+        .arg(format!("-Xmx{}M", plan.memory_mb.clamp(512, 16384)))
         .arg("-XX:+UseG1GC")
         .arg("-XX:+UnlockExperimentalVMOptions")
         .arg("-XX:G1NewSizePercent=20")
@@ -519,4 +535,75 @@ pub fn launch(plan: &LaunchPlan) -> Result<Child> {
 
     let child = cmd.spawn().context("failed to launch java")?;
     Ok(child)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// Manual end-to-end check: installs 1.21.11, spawns the real Java client, and
+    /// verifies it is still alive after loading. Opens a game window.
+    #[test]
+    #[ignore = "launches the real game window (needs a display, Java 21+, and network)"]
+    fn live_launch_1_21_11() {
+        let _ = fs::remove_file("/tmp/nebula-launch-ready");
+        let manifest = crate::mojang::VersionManifest::fetch().expect("manifest");
+        let entry = manifest
+            .versions
+            .iter()
+            .find(|v| v.id == "1.21.11")
+            .expect("1.21.11 in manifest");
+        let json = fetch_version_json(entry).expect("version json");
+        let meta = version_meta_from_json(&json).expect("version meta");
+        let progress = Arc::new(Mutex::new(String::new()));
+        let mut plan = install(&meta, progress).expect("install");
+        eprintln!("install complete: {}", meta.id);
+
+        match crate::auth::load_session() {
+            Ok(Some(session)) => match crate::auth::ensure_valid(&session) {
+                Ok(session) => {
+                    plan.username = session.name;
+                    plan.uuid = session.uuid;
+                    plan.access_token = session.access_token;
+                    plan.user_type = "msa".to_string();
+                    eprintln!("using account {}", plan.username);
+                }
+                Err(e) => eprintln!("auth refresh failed, using offline profile: {e:#}"),
+            },
+            Ok(None) => eprintln!("no saved account, using offline profile"),
+            Err(e) => eprintln!("session load failed, using offline profile: {e:#}"),
+        }
+
+        plan.java = "java".to_string();
+        plan.memory_mb = 2048;
+        let mut child = launch(&plan).expect("spawn java");
+        eprintln!("LIVE_LAUNCH_READY pid={}", child.id());
+        let _ = fs::write("/tmp/nebula-launch-ready", child.id().to_string());
+
+        let start = Instant::now();
+        let mut alive_at_15 = false;
+        let mut clean_exit = false;
+        while start.elapsed() < Duration::from_secs(35) {
+            std::thread::sleep(Duration::from_secs(1));
+            if start.elapsed() >= Duration::from_secs(15) {
+                alive_at_15 = true;
+            }
+            if let Ok(Some(status)) = child.try_wait() {
+                if status.success() {
+                    // Someone closed the window; that is a successful launch.
+                    eprintln!("game closed cleanly after {:?}", start.elapsed());
+                    clean_exit = true;
+                    break;
+                }
+                panic!("game exited after {:?} with {status}", start.elapsed());
+            }
+        }
+        if !clean_exit {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        assert!(alive_at_15, "game did not stay running past 15s");
+        eprintln!("LIVE_LAUNCH_OK");
+    }
 }

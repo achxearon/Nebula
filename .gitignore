@@ -4,3 +4,5 @@
 .minecraft/
 instances/
 accounts.json
+auth/
+session.json

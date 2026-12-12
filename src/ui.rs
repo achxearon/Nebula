@@ -197,6 +197,32 @@ fn fbm(x: f32, y: f32) -> f32 {
     sum / 0.9375
 }
 
+fn box_blur(img: &mut egui::ColorImage, r: usize) {
+    let [w, h] = img.size;
+    for _ in 0..2 {
+        for horizontal in [true, false] {
+            let src = img.pixels.clone();
+            let (len, lines) = if horizontal { (w, h) } else { (h, w) };
+            for l in 0..lines {
+                for i in 0..len {
+                    let lo = i.saturating_sub(r);
+                    let hi = (i + r).min(len - 1);
+                    let mut s = [0u32; 3];
+                    for j in lo..=hi {
+                        let p = if horizontal { src[l * w + j] } else { src[j * w + l] };
+                        s[0] += p.r() as u32;
+                        s[1] += p.g() as u32;
+                        s[2] += p.b() as u32;
+                    }
+                    let n = (hi - lo + 1) as u32;
+                    let c = Color32::from_rgb((s[0] / n) as u8, (s[1] / n) as u8, (s[2] / n) as u8);
+                    if horizontal { img.pixels[l * w + i] = c } else { img.pixels[i * w + l] = c }
+                }
+            }
+        }
+    }
+}
+
 fn make_topo(w: usize, h: usize) -> egui::ColorImage {
     let palette = [
         Color32::from_rgb(9, 8, 13),
@@ -312,6 +338,11 @@ fn launch_stage(msg: &str) -> (usize, f32) {
 
 impl NebulaApp {
     pub(super) fn ensure_topo(&mut self, ctx: &egui::Context) {
+        if self.topo_bg.is_none() {
+            let mut img = make_topo(480, 270);
+            box_blur(&mut img, 6);
+            self.topo_bg = Some(ctx.load_texture("nebula-topo-bg", img, egui::TextureOptions::LINEAR));
+        }
         if self.topo.is_none() {
             let image = make_topo(640, 360);
             self.topo = Some(ctx.load_texture("nebula-topo", image, egui::TextureOptions::LINEAR));
@@ -460,6 +491,12 @@ impl NebulaApp {
         let width = ui.available_width();
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 270.0), Sense::hover());
         self.paint_topo(ui, rect, 14.0);
+        let art_ver = last.as_ref().map(|i| i.mc_version.clone()).unwrap_or_default();
+        self.art.request(&art_ver, ctx);
+        if let Some(tex) = self.art.get(&art_ver) {
+            crate::art::paint_cover(ui, tex, rect, 14.0);
+            ui.painter().rect_filled(rect, Rounding::same(14.0), Color32::from_black_alpha(140));
+        }
         ui.painter().rect_stroke(
             rect,
             Rounding::same(14.0),
@@ -672,6 +709,12 @@ impl NebulaApp {
                 let card = ui.interact(rect, ui.id().with(("card", &inst.dir)), Sense::click());
                 let fill = if card.hovered() { CARD_HI } else { CARD };
                 ui.painter().rect_filled(rect, Rounding::same(12.0), fill);
+                self.art.request(&inst.mc_version, ctx);
+                if let Some(tex) = self.art.get(&inst.mc_version) {
+                    crate::art::paint_cover(ui, tex, rect, 12.0);
+                    let a = if card.hovered() { 110 } else { 150 };
+                    ui.painter().rect_filled(rect, Rounding::same(12.0), Color32::from_black_alpha(a));
+                }
                 ui.painter()
                     .rect_stroke(rect, Rounding::same(12.0), Stroke::new(1.0_f32, BORDER));
                 ui.painter().text(

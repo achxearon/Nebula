@@ -1,3 +1,4 @@
+mod art;
 mod auth;
 mod config;
 mod instance;
@@ -206,6 +207,8 @@ struct NebulaApp {
     detail_dir: Option<String>,
     detail_tab: DetailTab,
     topo: Option<egui::TextureHandle>,
+    topo_bg: Option<egui::TextureHandle>,
+    art: art::Art,
 
     /// Concurrent installs/launches. Replaces the old single `busy` + overlay.
     active_launches: Vec<ActiveLaunch>,
@@ -378,6 +381,8 @@ impl NebulaApp {
             detail_dir: None,
             detail_tab: DetailTab::Mods,
             topo: None,
+            topo_bg: None,
+            art: art::Art::new(),
             active_launches: Vec::new(),
             next_launch_id: 0,
             launch_rx: None,
@@ -1281,6 +1286,15 @@ impl NebulaApp {
 
 impl eframe::App for NebulaApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.ensure_topo(ctx);
+        if let Some(t) = &self.topo_bg {
+            ctx.layer_painter(egui::LayerId::background()).image(
+                t.id(),
+                ctx.screen_rect(),
+                Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
         if !self.initial_fetch_started && self.versions.is_empty() && !self.loading_versions {
             self.initial_fetch_started = true;
             self.start_refresh(ctx.clone());
@@ -1310,7 +1324,7 @@ impl eframe::App for NebulaApp {
         self.bottom_bar(ctx);
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(BG).inner_margin(egui::Margin::symmetric(30.0, 24.0)))
+            .frame(egui::Frame::none().fill(Color32::TRANSPARENT).inner_margin(egui::Margin::symmetric(30.0, 24.0)))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])

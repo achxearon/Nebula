@@ -11,11 +11,17 @@ fn card_frame() -> egui::Frame {
     egui::Frame::none()
         .fill(CARD)
         .stroke(Stroke::new(1.0_f32, BORDER))
-        .rounding(Rounding::same(12.0))
+        .rounding(Rounding::same(20.0))
+        .shadow(egui::epaint::Shadow {
+            offset: Vec2::new(0.0, 8.0),
+            blur: 24.0,
+            spread: 0.0,
+            color: Color32::from_black_alpha(80),
+        })
 }
 
 fn page_title(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).size(24.0).strong());
+    ui.label(RichText::new(text).size(30.0).strong());
 }
 
 fn field_label(ui: &mut egui::Ui, text: &str) {
@@ -30,7 +36,7 @@ fn pill(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
         egui::Button::new(text)
             .fill(if selected { CARD_HI } else { Color32::TRANSPARENT })
             .stroke(Stroke::NONE)
-            .rounding(Rounding::same(9.0))
+            .rounding(Rounding::same(14.0))
             .min_size(Vec2::new(0.0, 34.0)),
     )
 }
@@ -39,9 +45,9 @@ fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 36.0), Sense::click());
     if selected {
-        ui.painter().rect_filled(rect, Rounding::same(9.0), CARD_HI);
+        ui.painter().rect_filled(rect, Rounding::same(14.0), CARD_HI);
     } else if response.hovered() {
-        ui.painter().rect_filled(rect, Rounding::same(9.0), CARD);
+        ui.painter().rect_filled(rect, Rounding::same(14.0), CARD);
     }
     let color = if selected {
         TEXT
@@ -441,7 +447,7 @@ impl NebulaApp {
                     let (rect, response) =
                         ui.allocate_exact_size(Vec2::new(width, 44.0), Sense::click());
                     if response.hovered() {
-                        ui.painter().rect_filled(rect, Rounding::same(9.0), CARD);
+                        ui.painter().rect_filled(rect, Rounding::same(14.0), CARD);
                     }
                     let center = egui::pos2(rect.left() + 24.0, rect.center().y);
                     ui.painter()
@@ -495,11 +501,11 @@ impl NebulaApp {
         self.art.request(&art_ver, ctx);
         if let Some(tex) = self.art.get(&art_ver) {
             crate::art::paint_cover(ui, tex, rect, 14.0);
-            ui.painter().rect_filled(rect, Rounding::same(14.0), Color32::from_black_alpha(140));
+            ui.painter().rect_filled(rect, Rounding::same(26.0), Color32::from_black_alpha(140));
         }
         ui.painter().rect_stroke(
             rect,
-            Rounding::same(14.0),
+            Rounding::same(26.0),
             Stroke::new(1.0_f32, Color32::from_rgb(52, 48, 70)),
         );
 
@@ -605,10 +611,10 @@ impl NebulaApp {
                     let (rect, response) =
                         ui.allocate_exact_size(Vec2::new(card_w, 74.0), Sense::click());
                     let fill = if response.hovered() { CARD_HI } else { CARD };
-                    ui.painter().rect_filled(rect, Rounding::same(12.0), fill);
+                    ui.painter().rect_filled(rect, Rounding::same(20.0), fill);
                     ui.painter().rect_stroke(
                         rect,
-                        Rounding::same(12.0),
+                        Rounding::same(20.0),
                         Stroke::new(1.0_f32, BORDER),
                     );
                     ui.painter().text(
@@ -708,15 +714,21 @@ impl NebulaApp {
                 );
                 let card = ui.interact(rect, ui.id().with(("card", &inst.dir)), Sense::click());
                 let fill = if card.hovered() { CARD_HI } else { CARD };
-                ui.painter().rect_filled(rect, Rounding::same(12.0), fill);
+                ui.painter().add(egui::epaint::Shadow {
+                    offset: Vec2::new(0.0, 6.0),
+                    blur: 18.0,
+                    spread: 0.0,
+                    color: Color32::from_black_alpha(70),
+                }.as_shape(rect, Rounding::same(20.0)));
+                ui.painter().rect_filled(rect, Rounding::same(20.0), fill);
                 self.art.request(&inst.mc_version, ctx);
                 if let Some(tex) = self.art.get(&inst.mc_version) {
                     crate::art::paint_cover(ui, tex, rect, 12.0);
                     let a = if card.hovered() { 110 } else { 150 };
-                    ui.painter().rect_filled(rect, Rounding::same(12.0), Color32::from_black_alpha(a));
+                    ui.painter().rect_filled(rect, Rounding::same(20.0), Color32::from_black_alpha(a));
                 }
                 ui.painter()
-                    .rect_stroke(rect, Rounding::same(12.0), Stroke::new(1.0_f32, BORDER));
+                    .rect_stroke(rect, Rounding::same(20.0), Stroke::new(1.0_f32, BORDER));
                 ui.painter().text(
                     egui::pos2(rect.left() + 20.0, rect.top() + 26.0),
                     Align2::LEFT_CENTER,
@@ -743,10 +755,10 @@ impl NebulaApp {
                     CARD_HI
                 };
                 ui.painter()
-                    .rect_filled(button_rect, Rounding::same(10.0), button_fill);
+                    .rect_filled(button_rect, Rounding::same(17.0), button_fill);
                 ui.painter().rect_stroke(
                     button_rect,
-                    Rounding::same(10.0),
+                    Rounding::same(17.0),
                     Stroke::new(1.0_f32, Color32::from_rgb(48, 48, 53)),
                 );
                 ui.painter().text(
@@ -774,10 +786,10 @@ impl NebulaApp {
                 } else {
                     Color32::from_rgba_unmultiplied(190, 60, 60, 20)
                 };
-                ui.painter().rect_filled(del_rect, Rounding::same(6.0), del_fill);
+                ui.painter().rect_filled(del_rect, Rounding::same(10.0), del_fill);
                 ui.painter().rect_stroke(
                     del_rect,
-                    Rounding::same(6.0),
+                    Rounding::same(10.0),
                     Stroke::new(1.0_f32, Color32::from_rgb(190, 60, 60)),
                 );
                 ui.painter().text(
@@ -1457,7 +1469,7 @@ impl NebulaApp {
                                 egui::Button::new(RichText::new("Delete instance").color(Color32::from_rgb(240, 120, 120)))
                                     .fill(Color32::from_rgba_unmultiplied(240, 120, 120, 25))
                                     .stroke(Stroke::new(1.0_f32, Color32::from_rgb(240, 120, 120)))
-                                    .rounding(Rounding::same(10.0))
+                                    .rounding(Rounding::same(17.0))
                                     .min_size(Vec2::new(0.0, 34.0)),
                             )
                             .clicked()

@@ -24,11 +24,11 @@ const ACCENT: Color32 = Color32::from_rgb(167, 139, 250);
 const ACCENT_DIM: Color32 = Color32::from_rgb(124, 58, 237);
 const BG: Color32 = Color32::from_rgb(10, 10, 12);
 const PANEL: Color32 = Color32::from_rgb(10, 10, 12);
-const CARD: Color32 = Color32::from_rgb(20, 20, 22);
-const CARD_HI: Color32 = Color32::from_rgb(28, 28, 31);
-const BORDER: Color32 = Color32::from_rgb(40, 40, 44);
+const CARD: Color32 = Color32::from_rgba_premultiplied(18, 18, 24, 205);
+const CARD_HI: Color32 = Color32::from_rgba_premultiplied(32, 32, 40, 225);
+const BORDER: Color32 = Color32::from_rgba_premultiplied(24, 24, 24, 24);
 const TEXT: Color32 = Color32::from_rgb(236, 236, 241);
-const MUTED: Color32 = Color32::from_rgb(142, 142, 150);
+const MUTED: Color32 = Color32::from_rgb(152, 152, 160);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -88,8 +88,8 @@ fn setup_style(ctx: &egui::Context) {
     visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
     visuals.hyperlink_color = ACCENT;
     // No sharp corners anywhere.
-    visuals.window_rounding = Rounding::same(16.0);
-    visuals.menu_rounding = Rounding::same(12.0);
+    visuals.window_rounding = Rounding::same(24.0);
+    visuals.menu_rounding = Rounding::same(18.0);
     visuals.window_stroke = Stroke::new(1.0_f32, BORDER);
     visuals.window_shadow = egui::epaint::Shadow {
         offset: Vec2::new(0.0, 12.0),
@@ -103,23 +103,23 @@ fn setup_style(ctx: &egui::Context) {
     visuals.widgets.noninteractive.weak_bg_fill = CARD;
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, MUTED);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    visuals.widgets.noninteractive.rounding = Rounding::same(12.0);
+    visuals.widgets.noninteractive.rounding = Rounding::same(18.0);
     visuals.widgets.inactive.bg_fill = CARD_HI;
     visuals.widgets.inactive.weak_bg_fill = CARD_HI;
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    visuals.widgets.inactive.rounding = Rounding::same(12.0);
+    visuals.widgets.inactive.rounding = Rounding::same(18.0);
     visuals.widgets.hovered.bg_fill = Color32::from_rgb(38, 38, 43);
     visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(38, 38, 43);
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT_DIM);
-    visuals.widgets.hovered.rounding = Rounding::same(12.0);
+    visuals.widgets.hovered.rounding = Rounding::same(18.0);
     visuals.widgets.active.bg_fill = ACCENT_DIM;
     visuals.widgets.active.weak_bg_fill = ACCENT_DIM;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT);
-    visuals.widgets.active.rounding = Rounding::same(12.0);
+    visuals.widgets.active.rounding = Rounding::same(18.0);
     visuals.widgets.open.bg_fill = Color32::from_rgb(32, 32, 36);
     visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    visuals.widgets.open.rounding = Rounding::same(12.0);
+    visuals.widgets.open.rounding = Rounding::same(18.0);
 
     style.visuals = visuals;
     style.spacing.item_spacing = Vec2::new(12.0, 10.0);
@@ -143,6 +143,8 @@ fn setup_style(ctx: &egui::Context) {
     ctx.set_style(style);
     ctx.style_mut(|style| {
         style.spacing.scroll.floating = false;
+        style.spacing.item_spacing = Vec2::new(10.0, 10.0);
+        style.spacing.button_padding = Vec2::new(16.0, 8.0);
         style.spacing.scroll.bar_width = 10.0;
         style.spacing.scroll.bar_inner_margin = 8.0;
     });
@@ -162,7 +164,7 @@ fn primary_button(text: &str) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text.to_string()).color(Color32::WHITE).strong())
         .fill(ACCENT_DIM)
         .stroke(Stroke::NONE)
-        .rounding(Rounding::same(10.0))
+        .rounding(Rounding::same(17.0))
         .min_size(Vec2::new(0.0, 34.0))
 }
 
@@ -170,7 +172,7 @@ fn ghost_button(text: &str) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text.to_string()).color(TEXT).strong())
         .fill(CARD_HI)
         .stroke(Stroke::new(1.0_f32, Color32::from_rgb(48, 48, 53)))
-        .rounding(Rounding::same(10.0))
+        .rounding(Rounding::same(17.0))
         .min_size(Vec2::new(0.0, 34.0))
 }
 
@@ -1126,7 +1128,7 @@ impl NebulaApp {
                     egui::Frame::none()
                         .fill(CARD)
                         .stroke(Stroke::new(1.0_f32, BORDER))
-                        .rounding(Rounding::same(12.0))
+                        .rounding(Rounding::same(18.0))
                         .inner_margin(egui::Margin::symmetric(12.0, 10.0))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {

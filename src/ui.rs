@@ -386,7 +386,7 @@ impl NebulaApp {
                 );
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
-                    ui.label(RichText::new("Nebula").color(ACCENT).size(18.0).strong());
+                    ui.label(RichText::new("Nebula").color(ACCENT).font(egui::FontId::new(18.0, egui::FontFamily::Name("nebula_retro".into()))));
                 });
                 ui.add_space(22.0);
 

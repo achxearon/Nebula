@@ -58,6 +58,16 @@ fn main() -> eframe::Result<()> {
         "Nebula",
         options,
         Box::new(|cc| {
+            let mut fonts = egui::FontDefinitions::default();
+            fonts.font_data.insert(
+                "nebula_retro".into(),
+                egui::FontData::from_static(include_bytes!("../assets/fonts/PressStart2P-Regular.ttf")),
+            );
+            fonts.families.insert(
+                egui::FontFamily::Name("nebula_retro".into()),
+                vec!["nebula_retro".to_owned()],
+            );
+            cc.egui_ctx.set_fonts(fonts);
             setup_style(&cc.egui_ctx);
             Ok(Box::new(NebulaApp::new()))
         }),
@@ -218,9 +228,6 @@ struct NebulaApp {
     mod_rx: Option<Receiver<Result<Vec<modrinth::ProjectHit>>>>,
     update_rx: Option<Receiver<Result<Vec<(String, modrinth::UpdateInfo)>>>>,
 
-    /// Set to true after the retro font is registered (done on first frame
-    /// because `eframe` may reset fonts after `setup_style`).
-    fonts_registered: bool,
 }
 
 #[derive(Debug)]
@@ -382,7 +389,6 @@ impl NebulaApp {
             ver_rx: None,
             mod_rx: None,
             update_rx: None,
-            fonts_registered: false,
         }
     }
 
@@ -1275,24 +1281,6 @@ impl NebulaApp {
 
 impl eframe::App for NebulaApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if !self.fonts_registered {
-            let font_bytes = include_bytes!("../assets/fonts/PressStart2P-Regular.ttf");
-            let mut fonts = egui::FontDefinitions::default();
-            fonts.font_data.insert(
-                "nebula_retro".into(),
-                egui::FontData::from_owned(font_bytes.to_vec()),
-            );
-            // Make the retro font the default proportional family so every text
-            // style resolves to Press Start 2P.
-            fonts
-                .families
-                .entry(egui::FontFamily::Proportional)
-                .or_default()
-                .insert(0, "nebula_retro".to_owned());
-            ctx.set_fonts(fonts);
-            self.fonts_registered = true;
-        }
-
         if !self.initial_fetch_started && self.versions.is_empty() && !self.loading_versions {
             self.initial_fetch_started = true;
             self.start_refresh(ctx.clone());

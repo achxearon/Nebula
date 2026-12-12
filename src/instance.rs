@@ -26,6 +26,12 @@ pub struct InstanceMeta {
     pub modpack: Option<String>,
     #[serde(default)]
     pub version_url: String,
+    /// Per-instance Java executable override. When empty, the global setting is used.
+    #[serde(default)]
+    pub java_path: Option<String>,
+    /// Per-instance memory override in MB. When 0/None, the global setting is used.
+    #[serde(default)]
+    pub memory_mb: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -37,6 +43,10 @@ pub struct InstanceSummary {
     pub loader_version: String,
     pub modpack: Option<String>,
     pub version_url: String,
+    /// Per-instance Java executable override, if any.
+    pub java_path: Option<String>,
+    /// Per-instance memory override in MB, if any.
+    pub memory_mb: Option<u32>,
 }
 
 pub fn meta_path(dir: &Path) -> PathBuf {
@@ -73,6 +83,8 @@ pub fn summary(dir_name: &str, dir: &Path) -> InstanceSummary {
             loader_version: meta.loader_version,
             modpack: meta.modpack,
             version_url: meta.version_url,
+            java_path: meta.java_path,
+            memory_mb: meta.memory_mb,
         },
         None => InstanceSummary {
             dir: dir_name.to_string(),
@@ -83,6 +95,8 @@ pub fn summary(dir_name: &str, dir: &Path) -> InstanceSummary {
             loader_version: String::new(),
             modpack: None,
             version_url: String::new(),
+            java_path: None,
+            memory_mb: None,
         },
     }
 }
@@ -146,4 +160,15 @@ pub fn unique_dir(base: &str) -> Result<String> {
             anyhow::bail!("could not find a free instance name for {base}");
         }
     }
+}
+
+/// Deletes an instance directory and all of its contents. Does nothing if the
+/// directory is already gone.
+pub fn delete(dir: &str) -> Result<()> {
+    let path = launch::instance_dir(dir)?;
+    if path.exists() {
+        fs::remove_dir_all(&path)
+            .with_context(|| format!("failed to delete instance directory {}", path.display()))?;
+    }
+    Ok(())
 }

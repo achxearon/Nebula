@@ -264,7 +264,7 @@ pub fn installed_entries(instance: &Path) -> Vec<ModEntry> {
     if let Ok(entries) = fs::read_dir(instance.join("mods")) {
         for entry in entries.filter_map(|e| e.ok()) {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.ends_with(".jar") && !known.contains(&name) {
+            if (name.ends_with(".jar") || name.ends_with(".jar.disabled")) && !known.contains(&name) {
                 manifest.mods.push(ModEntry {
                     file: name.clone(),
                     name,
@@ -277,6 +277,32 @@ pub fn installed_entries(instance: &Path) -> Vec<ModEntry> {
         .mods
         .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     manifest.mods
+}
+
+/// Enables or disables a mod by renaming its jar to/from `<file>.disabled`.
+/// Returns the new file name.
+pub fn set_mod_enabled(instance: &Path, file: &str, enabled: bool) -> Result<String> {
+    let new_name = if enabled {
+        file.strip_suffix(".disabled").unwrap_or(file).to_string()
+    } else if file.ends_with(".disabled") {
+        file.to_string()
+    } else {
+        format!("{file}.disabled")
+    };
+    if new_name == file {
+        return Ok(new_name);
+    }
+    let dir = instance.join("mods");
+    fs::rename(dir.join(file), dir.join(&new_name))
+        .with_context(|| format!("failed to rename {file}"))?;
+    let mut manifest = load_manifest(instance);
+    for entry in manifest.mods.iter_mut() {
+        if entry.file == file {
+            entry.file = new_name.clone();
+        }
+    }
+    save_manifest(instance, &manifest)?;
+    Ok(new_name)
 }
 
 pub fn remove_mod(instance: &Path, file: &str) -> Result<()> {

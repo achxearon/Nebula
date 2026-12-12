@@ -13,6 +13,14 @@ fn default_memory() -> u32 {
     2048
 }
 
+fn default_width() -> u32 {
+    1280
+}
+
+fn default_height() -> u32 {
+    720
+}
+
 fn default_theme() -> String {
     "Dark".to_string()
 }
@@ -27,6 +35,12 @@ pub struct Config {
     pub close_after_launch: bool,
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_width")]
+    pub window_width: u32,
+    #[serde(default = "default_height")]
+    pub window_height: u32,
+    #[serde(default)]
+    pub last_played: String,
 }
 
 impl Default for Config {
@@ -36,6 +50,9 @@ impl Default for Config {
             memory_mb: default_memory(),
             close_after_launch: false,
             theme: default_theme(),
+            window_width: default_width(),
+            window_height: default_height(),
+            last_played: String::new(),
         }
     }
 }
@@ -52,6 +69,8 @@ impl Config {
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
         config.memory_mb = config.memory_mb.clamp(512, 8192);
+        config.window_width = config.window_width.clamp(320, 7680);
+        config.window_height = config.window_height.clamp(240, 4320);
         if config.java_path.trim().is_empty() {
             config.java_path = default_java();
         }

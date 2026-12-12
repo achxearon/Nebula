@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::{instance, launch, loader, mojang};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug, Deserialize)]
 struct PackIndex {
@@ -149,6 +150,7 @@ fn download_pack_files(
     index: &PackIndex,
     dest: &Path,
     progress: &Mutex<String>,
+    cancel: &AtomicBool,
 ) -> Result<()> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(120))
@@ -169,6 +171,9 @@ fn download_pack_files(
     let total = files.len();
 
     for (i, file) in files.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            bail!("import cancelled");
+        }
         let rel = safe_relative(&file.path)
             .with_context(|| format!("unsafe path in modpack: {}", file.path))?;
         let display = rel
@@ -258,7 +263,11 @@ fn detect_loader(deps: &HashMap<String, String>) -> (&'static str, String) {
     ("Vanilla", String::new())
 }
 
-pub fn import(source: &str, progress: &Arc<Mutex<String>>) -> Result<ImportedPack> {
+pub fn import(
+    source: &str,
+    progress: &Arc<Mutex<String>>,
+    cancel: Arc<AtomicBool>,
+) -> Result<ImportedPack> {
     let path = resolve_source(source, progress)?;
     set_progress(progress, "Reading modpack...".to_string());
 
@@ -306,6 +315,10 @@ pub fn import(source: &str, progress: &Arc<Mutex<String>>) -> Result<ImportedPac
     let (merged, resolved_loader) =
         loader::install_exact(loader_enum, &base_json, &base, exact, progress)?;
 
+    if cancel.load(Ordering::Relaxed) {
+        bail!("import cancelled");
+    }
+
     let dir = instance::unique_dir(&display_name)?;
     let dest = launch::instance_dir(&dir)?;
     fs::create_dir_all(&dest).context("failed to create instance dir")?;
@@ -314,10 +327,10 @@ pub fn import(source: &str, progress: &Arc<Mutex<String>>) -> Result<ImportedPac
         progress,
         format!("Installing Minecraft {mc_version} and {loader_label}..."),
     );
-    launch::install_into(&merged, &dir, progress.clone())?;
+    launch::install_into(&merged, &dir, progress.clone(), cancel.clone())?;
 
     set_progress(progress, "Downloading modpack files...".to_string());
-    download_pack_files(&index, &dest, progress)?;
+    download_pack_files(&index, &dest, progress, &cancel)?;
 
     set_progress(progress, "Extracting modpack overrides...".to_string());
     extract_overrides(&mut archive, &dest, progress)?;
@@ -329,6 +342,8 @@ pub fn import(source: &str, progress: &Arc<Mutex<String>>) -> Result<ImportedPac
         loader_version: resolved_loader.clone(),
         modpack: Some(display_name.clone()),
         version_url: entry.url.clone(),
+        java_path: None,
+        memory_mb: None,
     };
     instance::save(&dest, &meta)?;
 
@@ -394,7 +409,8 @@ mod tests {
         }
 
         let progress = Arc::new(Mutex::new(String::new()));
-        let pack = import(pack_path, &progress).expect("import modpack");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let pack = import(pack_path, &progress, cancel).expect("import modpack");
         assert_eq!(pack.mc_version, "1.21.11");
         assert_eq!(pack.loader, "Fabric");
         assert!(!pack.loader_version.is_empty());
@@ -423,6 +439,7 @@ mod tests {
         let base_json = launch::fetch_json_url(&meta.version_url).expect("base json");
         let base = launch::version_meta_from_json(&base_json).expect("base meta");
         let progress = Arc::new(Mutex::new(String::new()));
+        let cancel = Arc::new(AtomicBool::new(false));
         let exact = if meta.loader_version.is_empty() {
             None
         } else {
@@ -436,7 +453,8 @@ mod tests {
             &progress,
         )
         .expect("loader");
-        let mut plan = launch::install_into(&merged, dir_name, progress).expect("install");
+        let mut plan =
+            launch::install_into(&merged, dir_name, progress, cancel.clone()).expect("install");
         plan.java = "java".to_string();
         plan.memory_mb = 2048;
 

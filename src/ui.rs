@@ -1,0 +1,1856 @@
+//! Nebula UI: sidebar, Home, Library, Browse mods, New instance, Instance
+//! detail, Settings and the launch screen.
+
+use super::*;
+
+// ---------------------------------------------------------------------------
+// Small widgets and helpers
+// ---------------------------------------------------------------------------
+
+fn card_frame() -> egui::Frame {
+    egui::Frame::none()
+        .fill(CARD)
+        .stroke(Stroke::new(1.0_f32, BORDER))
+        .rounding(Rounding::same(12.0))
+}
+
+fn page_title(ui: &mut egui::Ui, text: &str) {
+    ui.label(RichText::new(text).size(24.0).strong());
+}
+
+fn field_label(ui: &mut egui::Ui, text: &str) {
+    ui.label(RichText::new(text).color(MUTED).size(13.0));
+}
+
+fn pill(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
+    let text = RichText::new(label)
+        .size(13.5)
+        .color(if selected { TEXT } else { MUTED });
+    ui.add(
+        egui::Button::new(text)
+            .fill(if selected { CARD_HI } else { Color32::TRANSPARENT })
+            .stroke(Stroke::NONE)
+            .rounding(Rounding::same(9.0))
+            .min_size(Vec2::new(0.0, 34.0)),
+    )
+}
+
+fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 36.0), Sense::click());
+    if selected {
+        ui.painter().rect_filled(rect, Rounding::same(9.0), CARD_HI);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, Rounding::same(9.0), CARD);
+    }
+    let color = if selected {
+        TEXT
+    } else if response.hovered() {
+        Color32::from_rgb(200, 200, 208)
+    } else {
+        MUTED
+    };
+    ui.painter().text(
+        egui::pos2(rect.left() + 14.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(14.0),
+        color,
+    );
+    ui.add_space(2.0);
+    let clicked = response.clicked();
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    clicked
+}
+
+fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
+    let (rect, mut response) = ui.allocate_exact_size(Vec2::new(40.0, 22.0), Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let t = ui.ctx().animate_bool(response.id, *on);
+    let track = lerp_color(Color32::from_rgb(54, 54, 60), ACCENT_DIM, t);
+    ui.painter().rect_filled(rect, Rounding::same(11.0), track);
+    let x = rect.left() + 11.0 + t * (rect.width() - 22.0);
+    let knob = lerp_color(Color32::from_rgb(168, 168, 176), Color32::WHITE, t);
+    ui.painter()
+        .circle_filled(egui::pos2(x, rect.center().y), 8.0, knob);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+const MEM_MIN: u32 = 1024;
+const MEM_MAX: u32 = 8192;
+
+/// A flat horizontal bar. Draggable when `interactive`. Returns true on change.
+fn memory_bar(ui: &mut egui::Ui, value: &mut u32, interactive: bool) -> bool {
+    let width = ui.available_width();
+    let sense = if interactive {
+        Sense::click_and_drag()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 18.0), sense);
+    let mut changed = false;
+    if interactive && (response.dragged() || response.clicked()) {
+        if let Some(pos) = response.interact_pointer_pos() {
+            let t = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+            let mb = MEM_MIN as f32 + t * (MEM_MAX - MEM_MIN) as f32;
+            let snapped = (((mb / 512.0).round() as u32) * 512).clamp(MEM_MIN, MEM_MAX);
+            if snapped != *value {
+                *value = snapped;
+                changed = true;
+            }
+        }
+    }
+    let track = Rect::from_center_size(rect.center(), Vec2::new(rect.width(), 6.0));
+    let frac = ((*value as f32 - MEM_MIN as f32) / (MEM_MAX - MEM_MIN) as f32).clamp(0.03, 1.0);
+    ui.painter()
+        .rect_filled(track, Rounding::same(3.0), Color32::from_rgb(36, 36, 41));
+    let fill = Rect::from_min_max(
+        track.min,
+        egui::pos2(track.left() + track.width() * frac, track.bottom()),
+    );
+    ui.painter().rect_filled(fill, Rounding::same(3.0), ACCENT_DIM);
+    if interactive {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    changed
+}
+
+fn gb_text(mb: u32) -> String {
+    let gb = mb as f32 / 1024.0;
+    if (gb - gb.round()).abs() < 0.01 {
+        format!("{} GB", gb.round() as u32)
+    } else {
+        format!("{gb:.1} GB")
+    }
+}
+
+fn mod_count(dir: &str) -> usize {
+    launch::instance_dir(dir)
+        .ok()
+        .and_then(|path| std::fs::read_dir(path.join("mods")).ok())
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .filter(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    name.ends_with(".jar") || name.ends_with(".jar.disabled")
+                })
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+fn draw_check(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+    let stroke = Stroke::new(1.6_f32, color);
+    painter.line_segment(
+        [
+            egui::pos2(center.x - 4.5, center.y),
+            egui::pos2(center.x - 1.5, center.y + 3.5),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            egui::pos2(center.x - 1.5, center.y + 3.5),
+            egui::pos2(center.x + 5.0, center.y - 4.0),
+        ],
+        stroke,
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Topographic background texture
+// ---------------------------------------------------------------------------
+
+fn hash2(ix: i32, iy: i32) -> f32 {
+    let mut h = (ix as u32)
+        .wrapping_mul(374_761_393)
+        .wrapping_add((iy as u32).wrapping_mul(668_265_263));
+    h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+    ((h ^ (h >> 16)) & 0xffff) as f32 / 65_535.0
+}
+
+fn value_noise(x: f32, y: f32) -> f32 {
+    let (ix, iy) = (x.floor() as i32, y.floor() as i32);
+    let (fx, fy) = (x - x.floor(), y - y.floor());
+    let sx = fx * fx * (3.0 - 2.0 * fx);
+    let sy = fy * fy * (3.0 - 2.0 * fy);
+    let a = hash2(ix, iy);
+    let b = hash2(ix + 1, iy);
+    let c = hash2(ix, iy + 1);
+    let d = hash2(ix + 1, iy + 1);
+    let top = a + (b - a) * sx;
+    let bottom = c + (d - c) * sx;
+    top + (bottom - top) * sy
+}
+
+fn fbm(x: f32, y: f32) -> f32 {
+    let (mut amp, mut freq, mut sum) = (0.5_f32, 1.0_f32, 0.0_f32);
+    for _ in 0..4 {
+        sum += amp * value_noise(x * freq + 17.3, y * freq + 4.1);
+        freq *= 2.0;
+        amp *= 0.5;
+    }
+    sum / 0.9375
+}
+
+fn make_topo(w: usize, h: usize) -> egui::ColorImage {
+    let palette = [
+        Color32::from_rgb(9, 8, 13),
+        Color32::from_rgb(19, 18, 24),
+        Color32::from_rgb(29, 29, 34),
+        Color32::from_rgb(38, 38, 43),
+        Color32::from_rgb(47, 47, 52),
+        Color32::from_rgb(56, 56, 61),
+    ];
+    let levels = 6.0_f32;
+    let wf = w as f32;
+    let field = |x: f32, y: f32| -> f32 {
+        fbm(x * 0.011, y * 0.011) * 0.8 + 0.28 * (1.0 - x / wf) - 0.05
+    };
+    let craters = [
+        (0.46 * wf, 1.02 * h as f32, 0.14 * wf),
+        (0.63 * wf, -0.02 * h as f32, 0.055 * wf),
+        (0.97 * wf, 0.92 * h as f32, 0.12 * wf),
+    ];
+    let mut pixels = Vec::with_capacity(w * h);
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (x as f32, y as f32);
+            let f = field(fx, fy).clamp(0.0, 0.999);
+            let v = f * levels;
+            let level = (v.floor() as usize).min(5);
+            let frac = v - v.floor();
+            let gx = field(fx + 1.0, fy) - f;
+            let gy = field(fx, fy + 1.0) - f;
+            let grad = (gx * gx + gy * gy).sqrt() * levels + 1e-4;
+            let edge = frac.min(1.0 - frac) / grad;
+            let mut col = palette[level];
+            if edge < 1.2 {
+                let a = (1.0 - edge / 1.2).clamp(0.0, 1.0) * 0.8;
+                let line = if level <= 1 {
+                    Color32::from_rgb(92, 62, 160)
+                } else {
+                    Color32::from_rgb(24, 24, 30)
+                };
+                col = lerp_color(col, line, a);
+            }
+            for (cx, cy, r) in craters {
+                let d = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
+                if d < r {
+                    let t = (d / r).powf(2.4);
+                    col = lerp_color(Color32::from_rgb(3, 3, 7), Color32::from_rgb(22, 26, 86), t);
+                } else if d < r + 3.0 {
+                    col = lerp_color(col, Color32::from_rgb(80, 64, 150), 0.8);
+                } else if d < r * 1.5 {
+                    let g = 1.0 - (d - r) / (r * 0.5);
+                    col = lerp_color(col, Color32::from_rgb(34, 36, 96), g * g * 0.35);
+                }
+            }
+            let dark = ((fx / wf) - 0.55).max(0.0) * 1.1;
+            col = lerp_color(col, Color32::from_rgb(6, 5, 10), dark.min(0.8));
+            pixels.push(col);
+        }
+    }
+    egui::ColorImage {
+        size: [w, h],
+        pixels,
+    }
+}
+
+/// Maps a progress message to a stage index (0-5) and a fraction within it.
+fn launch_stage(msg: &str) -> (usize, f32) {
+    let lower = msg.to_lowercase();
+    let stage = if lower.contains("launched") {
+        5
+    } else if lower.contains("complete") {
+        4
+    } else if lower.contains("asset") {
+        3
+    } else if lower.contains("librar") {
+        2
+    } else if lower.contains("client") {
+        1
+    } else {
+        0
+    };
+    let mut frac = 0.0;
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] == b'/' {
+                let a: f32 = lower[start..i].parse().unwrap_or(0.0);
+                let mut j = i + 1;
+                let b_start = j;
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+                let b: f32 = lower[b_start..j].parse().unwrap_or(0.0);
+                if b > 0.0 {
+                    frac = (a / b).clamp(0.0, 1.0);
+                }
+                break;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    (stage, frac)
+}
+
+// ---------------------------------------------------------------------------
+// App UI
+// ---------------------------------------------------------------------------
+
+impl NebulaApp {
+    pub(super) fn ensure_topo(&mut self, ctx: &egui::Context) {
+        if self.topo.is_none() {
+            let image = make_topo(640, 360);
+            self.topo = Some(ctx.load_texture("nebula-topo", image, egui::TextureOptions::LINEAR));
+        }
+    }
+
+    fn paint_topo(&self, ui: &egui::Ui, rect: Rect, radius: f32) {
+        match &self.topo {
+            Some(tex) => {
+                let size = tex.size_vec2();
+                let tex_aspect = size.x / size.y;
+                let rect_aspect = rect.width() / rect.height().max(1.0);
+                let uv = if rect_aspect > tex_aspect {
+                    let h = tex_aspect / rect_aspect;
+                    Rect::from_min_max(
+                        egui::pos2(0.0, (1.0 - h) / 2.0),
+                        egui::pos2(1.0, (1.0 + h) / 2.0),
+                    )
+                } else {
+                    let w = rect_aspect / tex_aspect;
+                    Rect::from_min_max(
+                        egui::pos2((1.0 - w) / 2.0, 0.0),
+                        egui::pos2((1.0 + w) / 2.0, 1.0),
+                    )
+                };
+                egui::Image::new(egui::load::SizedTexture::new(tex.id(), size))
+                    .uv(uv)
+                    .rounding(Rounding::same(radius))
+                    .paint_at(ui, rect);
+            }
+            None => {
+                ui.painter()
+                    .rect_filled(rect, Rounding::same(radius), CARD);
+            }
+        }
+    }
+
+    pub(super) fn begin_overlay(&mut self, verb: &str, title: String, sub: String) {
+        self.launch_overlay = true;
+        self.launch_verb = verb.to_string();
+        self.launch_title = title;
+        self.launch_sub = sub;
+        self.launch_log.clear();
+        self.launch_failed = None;
+        self.last_progress.clear();
+    }
+
+    fn open_detail(&mut self, dir: String) {
+        self.detail_dir = Some(dir.clone());
+        self.mods_instance = Some(dir);
+        self.detail_tab = DetailTab::Mods;
+        self.page = Page::Instance;
+        self.refresh_mods();
+    }
+
+    // ----- sidebar -----------------------------------------------------
+
+    pub(super) fn sidebar(&mut self, ctx: &egui::Context) {
+        let name = self.session.as_ref().map(|s| s.name.clone());
+        let initial = name
+            .as_ref()
+            .and_then(|n| n.chars().next())
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_else(|| "?".to_string());
+        let label = name.clone().unwrap_or_else(|| "Sign in".to_string());
+        let mut go_settings = false;
+
+        egui::SidePanel::left("sidebar")
+            .exact_width(214.0)
+            .resizable(false)
+            .frame(
+                egui::Frame::none()
+                    .fill(PANEL)
+                    .inner_margin(egui::Margin::symmetric(12.0, 22.0)),
+            )
+            .show(ctx, |ui| {
+                let panel = ui.clip_rect();
+                ui.painter().vline(
+                    panel.right() - 0.5,
+                    panel.y_range(),
+                    Stroke::new(1.0_f32, BORDER),
+                );
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Nebula").color(ACCENT).size(18.0).strong());
+                });
+                ui.add_space(22.0);
+
+                let items = [
+                    (Page::Home, "Home"),
+                    (Page::Library, "Library"),
+                    (Page::Mods, "Browse mods"),
+                    (Page::New, "New instance"),
+                    (Page::Settings, "Settings"),
+                ];
+                for (target, text) in items {
+                    let selected = self.page == target
+                        || (target == Page::Library && self.page == Page::Instance);
+                    if nav_item(ui, text, selected) {
+                        self.page = target;
+                        self.launch_overlay = false;
+                    }
+                }
+
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                    let width = ui.available_width();
+                    let (rect, response) =
+                        ui.allocate_exact_size(Vec2::new(width, 44.0), Sense::click());
+                    if response.hovered() {
+                        ui.painter().rect_filled(rect, Rounding::same(9.0), CARD);
+                    }
+                    let center = egui::pos2(rect.left() + 24.0, rect.center().y);
+                    ui.painter()
+                        .circle_filled(center, 15.0, Color32::from_rgb(44, 44, 50));
+                    ui.painter().text(
+                        center,
+                        Align2::CENTER_CENTER,
+                        &initial,
+                        FontId::proportional(13.0),
+                        TEXT,
+                    );
+                    ui.painter().text(
+                        egui::pos2(rect.left() + 48.0, rect.center().y),
+                        Align2::LEFT_CENTER,
+                        &label,
+                        FontId::proportional(14.0),
+                        MUTED,
+                    );
+                    if response.clicked() {
+                        go_settings = true;
+                    }
+                    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                });
+            });
+
+        if go_settings {
+            self.page = Page::Settings;
+            self.launch_overlay = false;
+        }
+    }
+
+    // ----- Home --------------------------------------------------------
+
+    fn last_played_instance(&self) -> Option<instance::InstanceSummary> {
+        self.instances
+            .iter()
+            .find(|inst| inst.dir == self.config.last_played)
+            .or_else(|| self.instances.first())
+            .cloned()
+    }
+
+    pub(super) fn home_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        self.ensure_topo(ctx);
+        page_title(ui, "Home");
+        ui.add_space(14.0);
+
+        let last = self.last_played_instance();
+        let width = ui.available_width();
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 270.0), Sense::hover());
+        self.paint_topo(ui, rect, 14.0);
+        ui.painter().rect_stroke(
+            rect,
+            Rounding::same(14.0),
+            Stroke::new(1.0_f32, Color32::from_rgb(52, 48, 70)),
+        );
+
+        let mut play: Option<String> = None;
+        let mut open_folder: Option<String> = None;
+        let mut go_new = false;
+        let mut go_import = false;
+        let inner = Rect::from_min_max(
+            egui::pos2(rect.left() + 26.0, rect.top() + 24.0),
+            egui::pos2(rect.right() - 26.0, rect.bottom() - 24.0),
+        );
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                match &last {
+                    Some(inst) => {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !self.busy,
+                                    primary_button("Play").min_size(Vec2::new(88.0, 38.0)),
+                                )
+                                .clicked()
+                            {
+                                play = Some(inst.dir.clone());
+                            }
+                            if ui
+                                .add(ghost_button("Open folder").min_size(Vec2::new(0.0, 38.0)))
+                                .clicked()
+                            {
+                                open_folder = Some(inst.dir.clone());
+                            }
+                        });
+                        ui.add_space(8.0);
+                        let loader = if inst.loader.is_empty() {
+                            "Vanilla".to_string()
+                        } else {
+                            inst.loader.clone()
+                        };
+                        ui.label(
+                            RichText::new(format!(
+                                "{} · {} · {} mods",
+                                loader,
+                                inst.mc_version,
+                                mod_count(&inst.dir)
+                            ))
+                            .color(MUTED)
+                            .size(14.0),
+                        );
+                        ui.label(RichText::new(&inst.name).size(32.0).strong());
+                        ui.label(RichText::new("Last played").color(MUTED).size(13.0));
+                    }
+                    None => {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(primary_button("New instance").min_size(Vec2::new(0.0, 38.0)))
+                                .clicked()
+                            {
+                                go_new = true;
+                            }
+                            if ui
+                                .add(ghost_button("Import modpack").min_size(Vec2::new(0.0, 38.0)))
+                                .clicked()
+                            {
+                                go_import = true;
+                            }
+                        });
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new("Create an instance to start playing.")
+                                .color(MUTED)
+                                .size(14.0),
+                        );
+                        ui.label(RichText::new("Welcome to Nebula").size(32.0).strong());
+                    }
+                }
+            });
+        });
+
+        ui.add_space(24.0);
+        ui.label(RichText::new("Recent").size(18.0).strong());
+        ui.add_space(8.0);
+
+        let recent: Vec<instance::InstanceSummary> = self
+            .instances
+            .iter()
+            .filter(|inst| last.as_ref().map(|l| l.dir != inst.dir).unwrap_or(true))
+            .take(3)
+            .cloned()
+            .collect();
+        let mut open: Option<String> = None;
+        if recent.is_empty() {
+            ui.label(
+                RichText::new("Other instances you create will show up here.")
+                    .color(MUTED)
+                    .size(13.0),
+            );
+        } else {
+            let gap = 16.0;
+            let card_w = (ui.available_width() - gap * 2.0) / 3.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for inst in &recent {
+                    let (rect, response) =
+                        ui.allocate_exact_size(Vec2::new(card_w, 74.0), Sense::click());
+                    let fill = if response.hovered() { CARD_HI } else { CARD };
+                    ui.painter().rect_filled(rect, Rounding::same(12.0), fill);
+                    ui.painter().rect_stroke(
+                        rect,
+                        Rounding::same(12.0),
+                        Stroke::new(1.0_f32, BORDER),
+                    );
+                    ui.painter().text(
+                        egui::pos2(rect.left() + 20.0, rect.top() + 28.0),
+                        Align2::LEFT_CENTER,
+                        &inst.name,
+                        FontId::proportional(15.0),
+                        TEXT,
+                    );
+                    let loader = if inst.loader.is_empty() { "Vanilla" } else { &inst.loader };
+                    ui.painter().text(
+                        egui::pos2(rect.left() + 20.0, rect.top() + 50.0),
+                        Align2::LEFT_CENTER,
+                        format!("{} · {}", loader, inst.mc_version),
+                        FontId::proportional(13.0),
+                        MUTED,
+                    );
+                    if response.clicked() {
+                        open = Some(inst.dir.clone());
+                    }
+                    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                }
+            });
+        }
+
+        if let Some(dir) = play {
+            self.start_instance(dir, ctx.clone());
+        }
+        if let Some(dir) = open_folder {
+            if let Ok(path) = launch::instance_dir(&dir) {
+                open_path(&path);
+            }
+        }
+        if let Some(dir) = open {
+            self.open_detail(dir);
+        }
+        if go_new {
+            self.page = Page::New;
+        }
+        if go_import {
+            self.import_open = true;
+        }
+    }
+
+    // ----- Library -----------------------------------------------------
+
+    pub(super) fn library_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let mut go_new = false;
+        let mut go_import = false;
+        ui.horizontal(|ui| {
+            page_title(ui, "Library");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add(primary_button("New instance").min_size(Vec2::new(0.0, 40.0)))
+                    .clicked()
+                {
+                    go_new = true;
+                }
+                if ui
+                    .add(ghost_button("Import modpack").min_size(Vec2::new(0.0, 40.0)))
+                    .clicked()
+                {
+                    go_import = true;
+                }
+            });
+        });
+        ui.add_space(14.0);
+
+        if self.instances.is_empty() {
+            card_frame()
+                .inner_margin(egui::Margin::same(20.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("No instances yet").size(15.0).strong());
+                    ui.label(
+                        RichText::new("Create one, or import a Modrinth modpack.")
+                            .color(MUTED)
+                            .size(13.0),
+                    );
+                });
+        }
+
+        let gap = 16.0;
+        let avail = ui.available_width();
+        let cols = if avail >= 760.0 { 3 } else { 2 };
+        let card_w = (avail - gap * (cols as f32 - 1.0)) / cols as f32;
+        let card_h = 124.0;
+        let instances = self.instances.clone();
+        let mut open: Option<String> = None;
+        let mut play: Option<String> = None;
+        for row in instances.chunks(cols) {
+            let (row_rect, _) = ui.allocate_exact_size(Vec2::new(avail, card_h), Sense::hover());
+            for (c, inst) in row.iter().enumerate() {
+                let rect = Rect::from_min_size(
+                    egui::pos2(row_rect.left() + c as f32 * (card_w + gap), row_rect.top()),
+                    Vec2::new(card_w, card_h),
+                );
+                let card = ui.interact(rect, ui.id().with(("card", &inst.dir)), Sense::click());
+                let fill = if card.hovered() { CARD_HI } else { CARD };
+                ui.painter().rect_filled(rect, Rounding::same(12.0), fill);
+                ui.painter()
+                    .rect_stroke(rect, Rounding::same(12.0), Stroke::new(1.0_f32, BORDER));
+                ui.painter().text(
+                    egui::pos2(rect.left() + 20.0, rect.top() + 26.0),
+                    Align2::LEFT_CENTER,
+                    &inst.name,
+                    FontId::proportional(15.0),
+                    TEXT,
+                );
+                let loader = if inst.loader.is_empty() { "Vanilla" } else { &inst.loader };
+                ui.painter().text(
+                    egui::pos2(rect.left() + 20.0, rect.top() + 48.0),
+                    Align2::LEFT_CENTER,
+                    format!("{} · {}", loader, inst.mc_version),
+                    FontId::proportional(13.0),
+                    MUTED,
+                );
+                let button_rect = Rect::from_min_size(
+                    egui::pos2(rect.left() + 20.0, rect.bottom() - 20.0 - 36.0),
+                    Vec2::new(84.0, 36.0),
+                );
+                let button = ui.interact(button_rect, ui.id().with(("play", &inst.dir)), Sense::click());
+                let button_fill = if button.hovered() {
+                    Color32::from_rgb(38, 38, 42)
+                } else {
+                    CARD_HI
+                };
+                ui.painter()
+                    .rect_filled(button_rect, Rounding::same(10.0), button_fill);
+                ui.painter().rect_stroke(
+                    button_rect,
+                    Rounding::same(10.0),
+                    Stroke::new(1.0_f32, Color32::from_rgb(48, 48, 53)),
+                );
+                ui.painter().text(
+                    button_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "Play",
+                    FontId::proportional(14.0),
+                    TEXT,
+                );
+                if button.clicked() {
+                    play = Some(inst.dir.clone());
+                } else if card.clicked() {
+                    open = Some(inst.dir.clone());
+                }
+                button.on_hover_cursor(egui::CursorIcon::PointingHand);
+                card.on_hover_cursor(egui::CursorIcon::PointingHand);
+
+                let del_rect = Rect::from_min_size(
+                    egui::pos2(rect.right() - 26.0, rect.top() + 10.0),
+                    Vec2::splat(20.0),
+                );
+                let del = ui.interact(del_rect, ui.id().with(("delete", &inst.dir)), Sense::click());
+                let del_fill = if del.hovered() {
+                    Color32::from_rgba_unmultiplied(190, 60, 60, 40)
+                } else {
+                    Color32::from_rgba_unmultiplied(190, 60, 60, 20)
+                };
+                ui.painter().rect_filled(del_rect, Rounding::same(6.0), del_fill);
+                ui.painter().rect_stroke(
+                    del_rect,
+                    Rounding::same(6.0),
+                    Stroke::new(1.0_f32, Color32::from_rgb(190, 60, 60)),
+                );
+                ui.painter().text(
+                    del_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "×",
+                    FontId::proportional(14.0),
+                    Color32::from_rgb(240, 120, 120),
+                );
+                if del.clicked() {
+                    self.delete_dir = Some(inst.dir.clone());
+                }
+                del.on_hover_cursor(egui::CursorIcon::PointingHand);
+            }
+            ui.add_space(gap - 6.0);
+        }
+
+        if let Some(dir) = play {
+            self.start_instance(dir, ctx.clone());
+        }
+        if let Some(dir) = open {
+            self.open_detail(dir);
+        }
+        if go_new {
+            self.page = Page::New;
+        }
+        if go_import {
+            self.import_open = true;
+        }
+    }
+
+    // ----- Browse mods -------------------------------------------------
+
+    pub(super) fn mods_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        page_title(ui, "Browse mods");
+        ui.add_space(12.0);
+
+        let target = self.mods_target();
+        let mut search = false;
+        ui.horizontal(|ui| {
+            let right = 250.0;
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.mod_query)
+                    .hint_text("Search mods")
+                    .margin(Vec2::new(14.0, 12.0))
+                    .desired_width((ui.available_width() - right).max(160.0)),
+            );
+            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                search = true;
+            }
+            pill(ui, "Modrinth", true);
+            ui.add_enabled(false, egui::Button::new(RichText::new("CurseForge").size(13.5).color(MUTED))
+                .fill(Color32::TRANSPARENT)
+                .stroke(Stroke::NONE)
+                .min_size(Vec2::new(0.0, 34.0)))
+                .on_disabled_hover_text("CurseForge support is coming soon");
+            if self.mod_searching {
+                ui.spinner();
+            }
+        });
+        if search && target.is_some() {
+            self.start_mod_search(ctx.clone());
+        }
+
+        ui.add_space(10.0);
+        let mut choices: Vec<(String, String)> = self
+            .instances
+            .iter()
+            .map(|inst| (inst.dir.clone(), inst.name.clone()))
+            .collect();
+        if let Some((dir, version, _)) = &target {
+            if !choices.iter().any(|(choice, _)| choice == dir) {
+                choices.insert(0, (dir.clone(), version.clone()));
+            }
+        }
+        let mut target_changed = false;
+        ui.horizontal(|ui| {
+            let profile = match &target {
+                Some((dir, version, loader)) => {
+                    let name = choices
+                        .iter()
+                        .find(|(choice, _)| choice == dir)
+                        .map(|(_, name)| name.clone())
+                        .unwrap_or_default();
+                    format!("{} · {} · {}", loader, version, name)
+                }
+                None => "Create an instance first".to_string(),
+            };
+            ui.label(RichText::new(profile).color(MUTED).size(13.0));
+            if choices.len() > 1 {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    egui::ComboBox::from_id_salt("mods-instance")
+                        .selected_text("Change instance")
+                        .show_ui(ui, |ui| {
+                            for (dir, name) in &choices {
+                                let selected = target
+                                    .as_ref()
+                                    .map(|(current, _, _)| current == dir)
+                                    .unwrap_or(false);
+                                if ui.selectable_label(selected, name).clicked() {
+                                    self.mods_instance = Some(dir.clone());
+                                    target_changed = true;
+                                }
+                            }
+                        });
+                });
+            }
+        });
+        if target_changed {
+            self.refresh_mods();
+            self.mod_results.clear();
+        }
+        ui.add_space(12.0);
+
+        if self.mod_results.is_empty() {
+            ui.label(
+                RichText::new("Search to see mods from Modrinth for this instance.")
+                    .color(MUTED)
+                    .size(13.0),
+            );
+            return;
+        }
+
+        let can_install = target
+            .as_ref()
+            .map(|(_, _, loader)| loader != "Vanilla")
+            .unwrap_or(false)
+            && !self.busy;
+        let mut install: Option<(String, String)> = None;
+        let results = self.mod_results.clone();
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let count = results.len();
+            for (i, hit) in results.iter().enumerate() {
+                let installed = self
+                    .installed_mods
+                    .iter()
+                    .any(|m| !m.project_id.is_empty() && m.project_id == hit.project_id);
+                let row = egui::Frame::none()
+                    .inner_margin(egui::Margin::symmetric(18.0, 12.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new(&hit.title).size(15.0));
+                                let mut description = hit.description.clone();
+                                if description.chars().count() > 90 {
+                                    description = description.chars().take(90).collect::<String>() + "…";
+                                }
+                                ui.label(RichText::new(description).color(MUTED).size(13.0));
+                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if installed {
+                                        ui.add_enabled(
+                                            false,
+                                            ghost_button("Installed").min_size(Vec2::new(96.0, 38.0)),
+                                        );
+                                    } else if ui
+                                        .add_enabled(
+                                            can_install,
+                                            primary_button("Install")
+                                                .min_size(Vec2::new(96.0, 38.0)),
+                                        )
+                                        .clicked()
+                                    {
+                                        install =
+                                            Some((hit.project_id.clone(), hit.title.clone()));
+                                    }
+                                },
+                            );
+                        });
+                    });
+                if i + 1 < count {
+                    let r = row.response.rect;
+                    ui.painter()
+                        .hline(r.x_range(), r.bottom(), Stroke::new(1.0_f32, BORDER));
+                }
+            }
+        });
+        if let Some((project_id, title)) = install {
+            self.start_mod_install(project_id, title, ctx.clone());
+        }
+    }
+
+    // ----- New instance ------------------------------------------------
+
+    pub(super) fn new_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        page_title(ui, "New instance");
+        ui.add_space(12.0);
+
+        let avail = ui.available_rect_before_wrap();
+        let gap = 28.0;
+        let right_w = 380.0_f32.min(avail.width() * 0.4);
+        let left_w = avail.width() - right_w - gap;
+        let left = Rect::from_min_size(avail.min, Vec2::new(left_w, 560.0));
+        let right = Rect::from_min_size(
+            egui::pos2(avail.left() + left_w + gap, avail.top()),
+            Vec2::new(right_w, 300.0),
+        );
+
+        let mut create = false;
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(left), |ui| {
+            field_label(ui, "Name");
+            ui.add_space(2.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.new_name)
+                    .hint_text("My instance")
+                    .margin(Vec2::new(14.0, 12.0))
+                    .desired_width(left_w),
+            );
+            ui.add_space(14.0);
+            field_label(ui, "Game version");
+            ui.add_space(2.0);
+            if self.versions.is_empty() {
+                ui.label(
+                    RichText::new(if self.loading_versions {
+                        "Loading versions..."
+                    } else {
+                        "No versions loaded yet."
+                    })
+                    .color(MUTED),
+                );
+                if !self.loading_versions
+                    && ui.add(ghost_button("Refresh")).clicked()
+                {
+                    self.start_refresh(ctx.clone());
+                }
+            } else {
+                card_frame().show(ui, |ui| {
+                    ui.set_width(left_w - 2.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(236.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            let count = self.versions.len();
+                            for i in 0..count {
+                                let (rect, response) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), 46.0),
+                                    Sense::click(),
+                                );
+                                let selected = self.selected_version == Some(i);
+                                if selected {
+                                    ui.painter().rect_filled(rect, Rounding::same(0.0), CARD_HI);
+                                } else if response.hovered() {
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        Rounding::same(0.0),
+                                        Color32::from_rgb(24, 24, 26),
+                                    );
+                                }
+                                ui.painter().text(
+                                    egui::pos2(rect.left() + 18.0, rect.center().y),
+                                    Align2::LEFT_CENTER,
+                                    &self.versions[i].id,
+                                    FontId::proportional(15.0),
+                                    TEXT,
+                                );
+                                ui.painter().text(
+                                    egui::pos2(rect.right() - 18.0, rect.center().y),
+                                    Align2::RIGHT_CENTER,
+                                    if i == 0 { "Latest release" } else { "Release" },
+                                    FontId::proportional(13.0),
+                                    MUTED,
+                                );
+                                if i + 1 < count {
+                                    ui.painter().hline(
+                                        rect.x_range(),
+                                        rect.bottom(),
+                                        Stroke::new(1.0_f32, BORDER),
+                                    );
+                                }
+                                if response.clicked() {
+                                    self.selected_version = Some(i);
+                                }
+                                response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                            }
+                        });
+                });
+            }
+            ui.add_space(14.0);
+            field_label(ui, "Loader");
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                let loaders = self.loaders.clone();
+                for (i, name) in loaders.iter().enumerate() {
+                    if pill(ui, name, self.selected_loader == i).clicked() {
+                        self.selected_loader = i;
+                        self.updates.clear();
+                    }
+                }
+            });
+        });
+
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right), |ui| {
+            card_frame()
+                .inner_margin(egui::Margin::same(20.0))
+                .show(ui, |ui| {
+                    ui.set_width(right_w - 42.0);
+                    ui.label(RichText::new("Summary").size(16.0));
+                    ui.add_space(8.0);
+                    let version = self
+                        .selected_version_id()
+                        .unwrap_or_else(|| "Choose a version".to_string());
+                    ui.label(
+                        RichText::new(format!("{} · {}", self.loader_label(), version))
+                            .color(MUTED)
+                            .size(14.0),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(format!("Memory: {}", gb_text(self.config.memory_mb)))
+                            .color(MUTED)
+                            .size(14.0),
+                    );
+                    ui.add_space(4.0);
+                    let mut memory = self.config.memory_mb;
+                    memory_bar(ui, &mut memory, false);
+                    ui.add_space(10.0);
+                    let can = !self.busy && self.selected_version.is_some();
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled(
+                                can,
+                                primary_button("Create")
+                                    .min_size(Vec2::new(ui.available_width(), 46.0)),
+                            )
+                            .clicked()
+                        {
+                            create = true;
+                        }
+                    });
+                });
+        });
+
+        ui.allocate_rect(
+            Rect::from_min_size(avail.min, Vec2::new(avail.width(), 520.0)),
+            Sense::hover(),
+        );
+        if create {
+            self.start_install(false, ctx.clone());
+        }
+    }
+
+    // ----- Instance detail --------------------------------------------
+
+    pub(super) fn instance_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let Some(dir) = self.detail_dir.clone() else {
+            self.page = Page::Library;
+            return;
+        };
+        let Some(inst) = self.instances.iter().find(|i| i.dir == dir).cloned() else {
+            self.page = Page::Library;
+            return;
+        };
+        if self.mods_instance.as_deref() != Some(dir.as_str()) {
+            self.mods_instance = Some(dir.clone());
+            self.refresh_mods();
+        }
+
+        let (back_rect, back) = ui.allocate_exact_size(Vec2::new(90.0, 22.0), Sense::click());
+        let back_color = if back.hovered() { TEXT } else { MUTED };
+        {
+            let c = egui::pos2(back_rect.left() + 7.0, back_rect.center().y);
+            let stroke = Stroke::new(1.4_f32, back_color);
+            let painter = ui.painter();
+            painter.line_segment([egui::pos2(c.x - 6.0, c.y), egui::pos2(c.x + 6.0, c.y)], stroke);
+            painter.line_segment([egui::pos2(c.x - 6.0, c.y), egui::pos2(c.x - 2.0, c.y - 4.0)], stroke);
+            painter.line_segment([egui::pos2(c.x - 6.0, c.y), egui::pos2(c.x - 2.0, c.y + 4.0)], stroke);
+            painter.text(
+                egui::pos2(back_rect.left() + 22.0, back_rect.center().y),
+                Align2::LEFT_CENTER,
+                "Library",
+                FontId::proportional(14.0),
+                back_color,
+            );
+        }
+        if back.clicked() {
+            self.page = Page::Library;
+            return;
+        }
+        back.on_hover_cursor(egui::CursorIcon::PointingHand);
+        ui.add_space(8.0);
+
+        let mut play = false;
+        let mut folder = false;
+        let loader = if inst.loader.is_empty() { "Vanilla".to_string() } else { inst.loader.clone() };
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(RichText::new(&inst.name).size(28.0).strong());
+                ui.label(
+                    RichText::new(format!(
+                        "{} · {} · {} mods",
+                        loader,
+                        inst.mc_version,
+                        self.installed_mods.len()
+                    ))
+                    .color(MUTED)
+                    .size(14.0),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(
+                        !self.busy,
+                        primary_button("Play").min_size(Vec2::new(84.0, 42.0)),
+                    )
+                    .clicked()
+                {
+                    play = true;
+                }
+                if ui
+                    .add(ghost_button("Folder").min_size(Vec2::new(0.0, 42.0)))
+                    .clicked()
+                {
+                    folder = true;
+                }
+            });
+        });
+        ui.add_space(10.0);
+
+        ui.horizontal(|ui| {
+            for (tab, label) in [
+                (DetailTab::Mods, "Mods"),
+                (DetailTab::Worlds, "Worlds"),
+                (DetailTab::Logs, "Logs"),
+                (DetailTab::Settings, "Settings"),
+            ] {
+                if pill(ui, label, self.detail_tab == tab).clicked() {
+                    self.detail_tab = tab;
+                }
+            }
+        });
+        ui.add_space(10.0);
+
+        let instance_path = launch::instance_dir(&dir).ok();
+        match self.detail_tab {
+            DetailTab::Mods => self.detail_mods(ui, ctx, instance_path.as_deref()),
+            DetailTab::Worlds => {
+                let worlds: Vec<String> = instance_path
+                    .as_ref()
+                    .and_then(|p| std::fs::read_dir(p.join("saves")).ok())
+                    .map(|entries| {
+                        let mut names: Vec<String> = entries
+                            .filter_map(|e| e.ok())
+                            .filter(|e| e.path().is_dir())
+                            .map(|e| e.file_name().to_string_lossy().to_string())
+                            .collect();
+                        names.sort();
+                        names
+                    })
+                    .unwrap_or_default();
+                if worlds.is_empty() {
+                    ui.label(RichText::new("No worlds yet. Play once to create one.").color(MUTED));
+                } else {
+                    card_frame().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let count = worlds.len();
+                        for (i, name) in worlds.iter().enumerate() {
+                            let row = egui::Frame::none()
+                                .inner_margin(egui::Margin::symmetric(18.0, 14.0))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.label(RichText::new(name).size(15.0));
+                                });
+                            if i + 1 < count {
+                                let r = row.response.rect;
+                                ui.painter()
+                                    .hline(r.x_range(), r.bottom(), Stroke::new(1.0_f32, BORDER));
+                            }
+                        }
+                    });
+                }
+            }
+            DetailTab::Logs => {
+                let text = instance_path
+                    .as_ref()
+                    .and_then(|p| std::fs::read_to_string(p.join("logs").join("latest.log")).ok())
+                    .map(|text| {
+                        let lines: Vec<&str> = text.lines().collect();
+                        let start = lines.len().saturating_sub(200);
+                        lines[start..].join("\n")
+                    })
+                    .unwrap_or_else(|| "No log yet. Launch the game to create one.".to_string());
+                card_frame()
+                    .inner_margin(egui::Margin::same(14.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        egui::ScrollArea::both()
+                            .max_height(380.0)
+                            .stick_to_bottom(true)
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(text).monospace().size(12.0).color(MUTED));
+                            });
+                    });
+            }
+            DetailTab::Settings => {
+                // Load this instance's metadata once; used by the Rename and
+                // Apply overrides buttons below.
+                let meta_path = instance_path
+                    .as_ref()
+                    .map(|p| p.join("nebula-instance.json"));
+                let meta = meta_path
+                    .as_ref()
+                    .and_then(|p| std::fs::read_to_string(p).ok())
+                    .and_then(|t| serde_json::from_str::<instance::InstanceMeta>(&t).ok());
+
+                // Populate the override editor from this instance's metadata once,
+                // when the detail page opens for a (new) instance.
+                if self.rename_dir.as_deref() != Some(dir.as_str()) {
+                    self.rename_dir = Some(dir.clone());
+                    self.rename_text = inst.name.clone();
+                    self.inst_java = meta
+                        .as_ref()
+                        .and_then(|m| m.java_path.as_deref())
+                        .unwrap_or(&self.config.java_path)
+                        .to_string();
+                    self.inst_memory = meta
+                        .as_ref()
+                        .and_then(|m| m.memory_mb)
+                        .unwrap_or(self.config.memory_mb);
+                }
+
+                card_frame()
+                    .inner_margin(egui::Margin::same(20.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new("Identity").color(MUTED).size(11.0).strong());
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Name").color(MUTED).size(13.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.rename_text)
+                                    .desired_width(220.0),
+                            );
+                            if ui
+                                .add_enabled(
+                                    !self.busy && self.rename_text.trim() != inst.name,
+                                    primary_button("Rename").small(),
+                                )
+                                .clicked()
+                            {
+                                let mut m = meta
+                                    .as_ref()
+                                    .cloned()
+                                    .unwrap_or_else(|| instance::InstanceMeta {
+                                        name: inst.name.clone(),
+                                        mc_version: inst.mc_version.clone(),
+                                        loader: inst.loader.clone(),
+                                        loader_version: inst.loader_version.clone(),
+                                        modpack: inst.modpack.clone(),
+                                        version_url: inst.version_url.clone(),
+                                        java_path: None,
+                                        memory_mb: None,
+                                    });
+                                m.name = self.rename_text.trim().to_string();
+                                if let Some(path) = &instance_path {
+                                    let _ = instance::save(path, &m);
+                                }
+                                self.instances = scan_instances();
+                                self.status = "Instance renamed.".to_string();
+                            }
+                        });
+                        ui.add_space(10.0);
+
+                        ui.label(RichText::new("Launch overrides").color(MUTED).size(11.0).strong());
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Java executable").color(MUTED).size(13.0));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.inst_java)
+                                    .desired_width(260.0)
+                                    .hint_text("e.g. /usr/lib/jvm/java-21/bin/java"),
+                            );
+                            ui.label(
+                                RichText::new("Leave empty to use the global setting.")
+                                    .color(MUTED)
+                                    .size(10.5),
+                            );
+                        });
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("Memory").color(MUTED).size(13.0));
+                        let mut changed = memory_bar(ui, &mut self.inst_memory, true);
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!(
+                                "{} ({} GB)",
+                                self.inst_memory,
+                                self.inst_memory / 1024
+                            ))
+                            .size(12.0));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui
+                                    .add(
+                                        ghost_button("Reset").small(),
+                                    )
+                                    .clicked()
+                                {
+                                    self.inst_java = self.config.java_path.clone();
+                                    self.inst_memory = self.config.memory_mb;
+                                    changed = true;
+                                }
+                            });
+                        });
+                        ui.add_space(8.0);
+                        if changed {
+                            if ui
+                                .add_enabled(
+                                    !self.busy,
+                                    primary_button("Apply overrides"),
+                                )
+                                .clicked()
+                            {
+                                let mut m = meta
+                                    .as_ref()
+                                    .cloned()
+                                    .unwrap_or_else(|| instance::InstanceMeta {
+                                        name: inst.name.clone(),
+                                        mc_version: inst.mc_version.clone(),
+                                        loader: inst.loader.clone(),
+                                        loader_version: inst.loader_version.clone(),
+                                        modpack: inst.modpack.clone(),
+                                        version_url: inst.version_url.clone(),
+                                        java_path: None,
+                                        memory_mb: None,
+                                    });
+                                m.java_path = if self.inst_java.trim().is_empty() {
+                                    None
+                                } else {
+                                    Some(self.inst_java.trim().to_string())
+                                };
+                                m.memory_mb = Some(self.inst_memory);
+                                if let Some(path) = &instance_path {
+                                    if let Err(e) = instance::save(path, &m) {
+                                        self.status = format!("Failed to save overrides: {e:#}");
+                                    } else {
+                                        self.instances = scan_instances();
+                                        self.status = "Instance overrides saved.".to_string();
+                                    }
+                                }
+                            }
+                        }
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("Danger zone").color(MUTED).size(11.0).strong());
+                        ui.add_space(4.0);
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("Delete instance").color(Color32::from_rgb(240, 120, 120)))
+                                    .fill(Color32::from_rgba_unmultiplied(240, 120, 120, 25))
+                                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(240, 120, 120)))
+                                    .rounding(Rounding::same(10.0))
+                                    .min_size(Vec2::new(0.0, 34.0)),
+                            )
+                            .clicked()
+                        {
+                            self.delete_dir = Some(dir.clone());
+                        }
+                        ui.small(
+                            "Deleting removes the instance folder and all of its worlds, mods, and configs.",
+                        );
+                    });
+            }
+        }
+
+        if play {
+            self.start_instance(dir.clone(), ctx.clone());
+        }
+        if folder {
+            if let Some(path) = &instance_path {
+                open_path(path);
+            }
+        }
+    }
+
+    fn detail_mods(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, path: Option<&std::path::Path>) {
+        if self.installed_mods.is_empty() {
+            ui.label(
+                RichText::new("No mods installed. Use Browse mods to add some.")
+                    .color(MUTED)
+                    .size(13.0),
+            );
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("{} mods", self.installed_mods.len()))
+                    .color(MUTED)
+                    .size(13.0),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(!self.checking_updates, ghost_button("Check updates").min_size(Vec2::new(0.0, 30.0)))
+                    .clicked()
+                {
+                    self.start_update_check(ctx.clone());
+                }
+                if self.checking_updates {
+                    ui.spinner();
+                }
+            });
+        });
+        ui.add_space(6.0);
+
+        let mods = self.installed_mods.clone();
+        let mut toggle_req: Option<(String, bool)> = None;
+        let mut remove: Option<String> = None;
+        let mut update: Option<(String, String)> = None;
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let count = mods.len();
+            for (i, entry) in mods.iter().enumerate() {
+                let mut enabled = !entry.file.ends_with(".disabled");
+                let update_number = self
+                    .updates
+                    .iter()
+                    .find(|(project, _)| project == &entry.project_id)
+                    .map(|(_, info)| info.version_number.clone());
+                let row = egui::Frame::none()
+                    .inner_margin(egui::Margin::symmetric(18.0, 13.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            let name_color = if enabled { TEXT } else { MUTED };
+                            ui.label(RichText::new(&entry.name).size(15.0).color(name_color));
+                            ui.label(
+                                RichText::new(if entry.project_id.is_empty() {
+                                    "Local"
+                                } else {
+                                    "Modrinth"
+                                })
+                                .color(MUTED)
+                                .size(13.0),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if toggle(ui, &mut enabled).changed() {
+                                        toggle_req = Some((entry.file.clone(), enabled));
+                                    }
+                                    ui.add_space(6.0);
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("Remove").color(MUTED).size(12.5),
+                                            )
+                                            .frame(false),
+                                        )
+                                        .clicked()
+                                    {
+                                        remove = Some(entry.file.clone());
+                                    }
+                                    if let Some(number) = &update_number {
+                                        if ui.add(ghost_button("Update").min_size(Vec2::new(0.0, 28.0))).clicked() {
+                                            update = Some((
+                                                entry.project_id.clone(),
+                                                entry.name.clone(),
+                                            ));
+                                        }
+                                        ui.label(
+                                            RichText::new(format!("new: {number}"))
+                                                .color(ACCENT)
+                                                .size(12.5),
+                                        );
+                                    }
+                                },
+                            );
+                        });
+                    });
+                if i + 1 < count {
+                    let r = row.response.rect;
+                    ui.painter()
+                        .hline(r.x_range(), r.bottom(), Stroke::new(1.0_f32, BORDER));
+                }
+            }
+        });
+
+        if let Some((file, enabled)) = toggle_req {
+            if let Some(path) = path {
+                match modrinth::set_mod_enabled(path, &file, enabled) {
+                    Ok(_) => self.refresh_mods(),
+                    Err(e) => self.status = format!("Could not change {file}: {e:#}"),
+                }
+            }
+        }
+        if let Some(file) = remove {
+            self.remove_mod(&file);
+        }
+        if let Some((project_id, name)) = update {
+            self.start_mod_install(project_id, name, ctx.clone());
+        }
+    }
+
+    // ----- Settings ----------------------------------------------------
+
+    pub(super) fn settings_ui(&mut self, ui: &mut egui::Ui) {
+        let before = self.config.clone();
+        page_title(ui, "Settings");
+        ui.add_space(12.0);
+
+        let mut sign_in = false;
+        let mut sign_out = false;
+        card_frame()
+            .inner_margin(egui::Margin::symmetric(20.0, 16.0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
+                    ui.painter()
+                        .circle_filled(rect.center(), 16.0, Color32::from_rgb(44, 44, 50));
+                    let initial = self
+                        .session
+                        .as_ref()
+                        .and_then(|s| s.name.chars().next())
+                        .map(|c| c.to_uppercase().to_string())
+                        .unwrap_or_else(|| "?".to_string());
+                    ui.painter().text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        initial,
+                        FontId::proportional(14.0),
+                        TEXT,
+                    );
+                    ui.vertical(|ui| {
+                        match &self.session {
+                            Some(session) => {
+                                ui.label(RichText::new(&session.name).size(15.0));
+                                ui.label(RichText::new("Microsoft account").color(MUTED).size(13.0));
+                            }
+                            None => {
+                                ui.label(RichText::new("Not signed in").size(15.0));
+                                ui.label(
+                                    RichText::new("Sign in to play with your own profile")
+                                        .color(MUTED)
+                                        .size(13.0),
+                                );
+                            }
+                        }
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if self.session.is_some() {
+                            if ui.add(ghost_button("Sign out").min_size(Vec2::new(0.0, 40.0))).clicked() {
+                                sign_out = true;
+                            }
+                            if ui.add(ghost_button("Switch").min_size(Vec2::new(0.0, 40.0))).clicked() {
+                                sign_in = true;
+                            }
+                        } else if self.auth_rx.is_some() {
+                            ui.spinner();
+                        } else if ui.add(primary_button("Sign in").min_size(Vec2::new(0.0, 40.0))).clicked() {
+                            sign_in = true;
+                        }
+                    });
+                });
+            });
+        if sign_in && self.auth_rx.is_none() {
+            self.start_sign_in();
+        }
+        if sign_out {
+            self.sign_out();
+        }
+
+        ui.add_space(16.0);
+        field_label(ui, "Java path");
+        ui.add_space(2.0);
+        ui.add(
+            egui::TextEdit::singleline(&mut self.config.java_path)
+                .hint_text("Auto-detect")
+                .margin(Vec2::new(14.0, 12.0))
+                .desired_width(f32::INFINITY),
+        );
+
+        ui.add_space(14.0);
+        let half = (ui.available_width() - 16.0) / 2.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            ui.vertical(|ui| {
+                field_label(ui, "Window width");
+                ui.add_space(2.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.win_w_text)
+                        .margin(Vec2::new(14.0, 12.0))
+                        .desired_width(half),
+                );
+            });
+            ui.vertical(|ui| {
+                field_label(ui, "Window height");
+                ui.add_space(2.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.win_h_text)
+                        .margin(Vec2::new(14.0, 12.0))
+                        .desired_width(half),
+                );
+            });
+        });
+        if let Ok(w) = self.win_w_text.trim().parse::<u32>() {
+            self.config.window_width = w.clamp(320, 7680);
+        }
+        if let Ok(h) = self.win_h_text.trim().parse::<u32>() {
+            self.config.window_height = h.clamp(240, 4320);
+        }
+
+        ui.add_space(16.0);
+        field_label(
+            ui,
+            &format!("Default memory · {}", gb_text(self.config.memory_mb)),
+        );
+        ui.add_space(2.0);
+        let mut memory = self.config.memory_mb;
+        if memory_bar(ui, &mut memory, true) {
+            self.config.memory_mb = memory;
+        }
+
+        ui.add_space(16.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Close launcher when game starts").size(14.5));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                toggle(ui, &mut self.config.close_after_launch);
+            });
+        });
+
+        if before != self.config {
+            if let Err(e) = self.config.save() {
+                self.status = format!("Failed to save settings: {e:#}");
+            }
+        }
+    }
+
+    // ----- Sign-in popup ----------------------------------------------
+
+    pub(super) fn auth_window(&mut self, ctx: &egui::Context) {
+        if self.session.is_some() {
+            return;
+        }
+        let Some(info) = &self.auth_pending else {
+            return;
+        };
+        egui::Window::new("Sign in to Microsoft")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_width(340.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Open");
+                    ui.hyperlink_to(&info.verification_uri, &info.verification_uri);
+                    ui.label("and enter this code:");
+                });
+                ui.add_space(6.0);
+                ui.label(RichText::new(&info.user_code).monospace().size(26.0).strong());
+                ui.add_space(6.0);
+                ui.label(RichText::new(&info.message).color(MUTED).size(12.0));
+            });
+    }
+
+    // ----- Launch screen ----------------------------------------------
+
+    pub(super) fn launch_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        self.ensure_topo(ctx);
+        let area = ui.max_rect();
+        self.paint_topo(ui, area, 0.0);
+        ui.painter()
+            .rect_filled(area, Rounding::same(0.0), Color32::from_black_alpha(70));
+
+        let width = 640.0_f32.min(area.width() - 60.0);
+        let left = area.center().x - width / 2.0;
+        let rect = Rect::from_min_max(
+            egui::pos2(left, area.top() + area.height() * 0.2),
+            egui::pos2(left + width, area.bottom() - 20.0),
+        );
+        let failed = self.launch_failed.clone();
+        let progress = if failed.is_some() {
+            self.last_progress.clone()
+        } else {
+            self.progress.lock().map(|p| p.clone()).unwrap_or_default()
+        };
+        let (stage, frac) = launch_stage(&progress);
+        let mut close = false;
+
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
+            ui.label(
+                RichText::new(format!("{} {}", self.launch_verb, self.launch_title))
+                    .size(30.0)
+                    .strong(),
+            );
+            ui.add_space(4.0);
+            ui.label(RichText::new(&self.launch_sub).color(MUTED).size(14.0));
+            ui.add_space(16.0);
+
+            let (bar, _) = ui.allocate_exact_size(Vec2::new(width, 6.0), Sense::hover());
+            ui.painter()
+                .rect_filled(bar, Rounding::same(3.0), Color32::from_rgba_unmultiplied(60, 60, 66, 160));
+            let overall = if failed.is_some() {
+                ((stage as f32 + frac) / 5.0).clamp(0.02, 0.98)
+            } else {
+                ((stage as f32 + frac) / 5.0).clamp(0.03, 1.0)
+            };
+            let fill = Rect::from_min_max(
+                bar.min,
+                egui::pos2(bar.left() + bar.width() * overall, bar.bottom()),
+            );
+            ui.painter().rect_filled(
+                fill,
+                Rounding::same(3.0),
+                if failed.is_some() {
+                    Color32::from_rgb(220, 90, 90)
+                } else {
+                    ACCENT_DIM
+                },
+            );
+            ui.add_space(14.0);
+
+            card_frame()
+                .fill(with_alpha(CARD, 238))
+                .inner_margin(egui::Margin::symmetric(18.0, 12.0))
+                .show(ui, |ui| {
+                    ui.set_width(width - 38.0);
+                    let steps = [
+                        "Preparing loader",
+                        "Game client",
+                        "Libraries",
+                        "Assets",
+                        "Starting game",
+                    ];
+                    for (i, label) in steps.iter().enumerate() {
+                        let (row, _) =
+                            ui.allocate_exact_size(Vec2::new(width - 38.0, 26.0), Sense::hover());
+                        let done = i < stage;
+                        let color = if done || i == stage { TEXT } else { MUTED };
+                        if done {
+                            draw_check(
+                                ui.painter(),
+                                egui::pos2(row.left() + 8.0, row.center().y),
+                                TEXT,
+                            );
+                        }
+                        ui.painter().text(
+                            egui::pos2(row.left() + 28.0, row.center().y),
+                            Align2::LEFT_CENTER,
+                            *label,
+                            FontId::proportional(15.0),
+                            color,
+                        );
+                    }
+                });
+            ui.add_space(12.0);
+
+            card_frame()
+                .fill(with_alpha(CARD, 238))
+                .inner_margin(egui::Margin::symmetric(18.0, 12.0))
+                .show(ui, |ui| {
+                    ui.set_width(width - 38.0);
+                    let start = self.launch_log.len().saturating_sub(5);
+                    for line in &self.launch_log[start..] {
+                        ui.label(RichText::new(line).monospace().size(12.5).color(MUTED));
+                    }
+                    if let Some(error) = &failed {
+                        ui.label(
+                            RichText::new(error)
+                                .monospace()
+                                .size(12.5)
+                                .color(Color32::from_rgb(240, 120, 120)),
+                        );
+                    }
+                    if self.launch_log.is_empty() && failed.is_none() {
+                        ui.label(RichText::new("[info] Starting...").monospace().size(12.5).color(MUTED));
+                    }
+                });
+            ui.add_space(12.0);
+
+            let cancelling = self.busy && failed.is_none();
+            let label = if failed.is_some() {
+                "Close"
+            } else if cancelling {
+                "Cancel"
+            } else {
+                "Hide"
+            };
+            ui.horizontal(|ui| {
+                if cancelling {
+                    if ui
+                        .add(
+                            ghost_button(label)
+                                .min_size(Vec2::new(108.0, 40.0))
+                                .fill(Color32::from_rgb(90, 60, 60))
+                                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(150, 90, 90))),
+                        )
+                        .clicked()
+                    {
+                        self.cancel_launch();
+                    }
+                } else if ui.add(ghost_button(label).min_size(Vec2::new(108.0, 40.0))).clicked() {
+                    close = true;
+                }
+            });
+        });
+
+        if close {
+            self.launch_overlay = false;
+            self.launch_failed = None;
+        }
+    }
+}

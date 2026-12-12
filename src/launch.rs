@@ -7,6 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::mojang;
 
@@ -118,6 +119,8 @@ pub struct LaunchPlan {
     pub user_type: String,
     pub arguments: Option<Arguments>,
     pub minecraft_arguments: Option<String>,
+    pub width: u32,
+    pub height: u32,
 }
 
 pub fn data_dir() -> Result<PathBuf> {
@@ -272,8 +275,12 @@ fn library_artifact(lib: &Library) -> Option<Artifact> {
     Some(Artifact { path, url })
 }
 
-pub fn install(meta: &VersionMeta, progress: Arc<Mutex<String>>) -> Result<LaunchPlan> {
-    install_into(meta, &meta.id, progress)
+pub fn install(
+    meta: &VersionMeta,
+    progress: Arc<Mutex<String>>,
+    cancel: Arc<AtomicBool>,
+) -> Result<LaunchPlan> {
+    install_into(meta, &meta.id, progress, cancel)
 }
 
 /// Installs the version into a named instance directory instead of the default
@@ -282,7 +289,11 @@ pub fn install_into(
     meta: &VersionMeta,
     instance_name: &str,
     progress: Arc<Mutex<String>>,
+    cancel: Arc<AtomicBool>,
 ) -> Result<LaunchPlan> {
+    if cancel.load(Ordering::Relaxed) {
+        bail!("install cancelled");
+    }
     let base = data_dir()?;
     let libraries_dir = base.join("libraries");
     let assets_dir = base.join("assets");
@@ -301,6 +312,9 @@ pub fn install_into(
 
     let total = libs.len();
     for (i, art) in libs.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            bail!("install cancelled");
+        }
         if art.url.is_empty() {
             continue; // generated locally by loader installers
         }
@@ -335,8 +349,12 @@ pub fn install_into(
         let assets_dir = assets_dir.clone();
         let progress = progress.clone();
         let done = done.clone();
+        let cancel = cancel.clone();
         handles.push(std::thread::spawn(move || -> Result<()> {
             for hash in chunk {
+                if cancel.load(Ordering::Relaxed) {
+                    bail!("install cancelled");
+                }
                 if hash.len() < 2 {
                     continue;
                 }
@@ -391,6 +409,8 @@ pub fn install_into(
         user_type: "legacy".to_string(),
         arguments: meta.arguments.clone(),
         minecraft_arguments: meta.minecraft_arguments.clone(),
+        width: 854,
+        height: 480,
     })
 }
 
@@ -495,8 +515,8 @@ pub fn launch(plan: &LaunchPlan) -> Result<Child> {
     vars.insert("clientid".to_string(), String::new());
     vars.insert("user_type".to_string(), plan.user_type.clone());
     vars.insert("version_type".to_string(), "release".to_string());
-    vars.insert("resolution_width".to_string(), "854".to_string());
-    vars.insert("resolution_height".to_string(), "480".to_string());
+    vars.insert("resolution_width".to_string(), plan.width.to_string());
+    vars.insert("resolution_height".to_string(), plan.height.to_string());
 
     let (jvm_args, game_args) = match &plan.arguments {
         Some(args) => (expand_values(&args.jvm, &vars), expand_values(&args.game, &vars)),
@@ -557,7 +577,8 @@ mod tests {
         let json = fetch_version_json(entry).expect("version json");
         let meta = version_meta_from_json(&json).expect("version meta");
         let progress = Arc::new(Mutex::new(String::new()));
-        let mut plan = install(&meta, progress).expect("install");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut plan = install(&meta, progress, cancel).expect("install");
         eprintln!("install complete: {}", meta.id);
 
         match crate::auth::load_session() {

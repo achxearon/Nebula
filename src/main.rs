@@ -65,6 +65,23 @@ fn main() -> eframe::Result<()> {
 }
 
 fn setup_style(ctx: &egui::Context) {
+    // --- Retro pixel font (Press Start 2P) for headings and accents ---
+    let mut fonts = egui::FontDefinitions::default();
+    if let Ok(font_bytes) = std::fs::read("assets/fonts/PressStart2P-Regular.ttf") {
+        fonts.font_data.insert(
+            "nebula_retro".into(),
+            egui::FontData::from_owned(font_bytes),
+        );
+        // Make the default proportional family use the retro font so all UI
+        // text (headings, buttons, body) renders in Press Start 2P.
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .insert(0, "nebula_retro".to_owned());
+    }
+    ctx.set_fonts(fonts);
+
     let mut style = (*ctx.style()).clone();
     let mut visuals = egui::Visuals::dark();
 
@@ -76,14 +93,15 @@ fn setup_style(ctx: &egui::Context) {
     visuals.selection.bg_fill = ACCENT_DIM;
     visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
     visuals.hyperlink_color = ACCENT;
-    visuals.window_rounding = Rounding::same(12.0);
-    visuals.menu_rounding = Rounding::same(9.0);
+    // No sharp corners anywhere.
+    visuals.window_rounding = Rounding::same(16.0);
+    visuals.menu_rounding = Rounding::same(12.0);
     visuals.window_stroke = Stroke::new(1.0_f32, BORDER);
     visuals.window_shadow = egui::epaint::Shadow {
-        offset: Vec2::new(0.0, 8.0),
-        blur: 24.0,
+        offset: Vec2::new(0.0, 12.0),
+        blur: 32.0,
         spread: 0.0,
-        color: Color32::from_black_alpha(120),
+        color: Color32::from_black_alpha(140),
     };
     visuals.popup_shadow = visuals.window_shadow;
 
@@ -91,46 +109,39 @@ fn setup_style(ctx: &egui::Context) {
     visuals.widgets.noninteractive.weak_bg_fill = CARD;
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, MUTED);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    visuals.widgets.noninteractive.rounding = Rounding::same(8.0);
+    visuals.widgets.noninteractive.rounding = Rounding::same(12.0);
     visuals.widgets.inactive.bg_fill = CARD_HI;
     visuals.widgets.inactive.weak_bg_fill = CARD_HI;
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    visuals.widgets.inactive.rounding = Rounding::same(8.0);
+    visuals.widgets.inactive.rounding = Rounding::same(12.0);
     visuals.widgets.hovered.bg_fill = Color32::from_rgb(38, 38, 43);
     visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(38, 38, 43);
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT_DIM);
-    visuals.widgets.hovered.rounding = Rounding::same(8.0);
+    visuals.widgets.hovered.rounding = Rounding::same(12.0);
     visuals.widgets.active.bg_fill = ACCENT_DIM;
     visuals.widgets.active.weak_bg_fill = ACCENT_DIM;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT);
-    visuals.widgets.active.rounding = Rounding::same(8.0);
+    visuals.widgets.active.rounding = Rounding::same(12.0);
     visuals.widgets.open.bg_fill = Color32::from_rgb(32, 32, 36);
     visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    visuals.widgets.open.rounding = Rounding::same(8.0);
+    visuals.widgets.open.rounding = Rounding::same(12.0);
 
     style.visuals = visuals;
-    style.spacing.item_spacing = Vec2::new(10.0, 8.0);
-    style.spacing.button_padding = Vec2::new(12.0, 6.0);
-    style.spacing.interact_size = Vec2::new(40.0, 24.0);
-    style.spacing.combo_width = 120.0;
+    style.spacing.item_spacing = Vec2::new(12.0, 10.0);
+    style.spacing.button_padding = Vec2::new(16.0, 8.0);
+    style.spacing.interact_size = Vec2::new(44.0, 28.0);
+    style.spacing.combo_width = 140.0;
     style
         .text_styles
-        .insert(egui::TextStyle::Heading, egui::FontId::proportional(22.0));
-    style
-        .text_styles
-        .insert(egui::TextStyle::Body, egui::FontId::proportional(13.5));
-    style
-        .text_styles
-        .insert(egui::TextStyle::Button, egui::FontId::proportional(12.5));
-    style
-        .text_styles
-        .insert(egui::TextStyle::Small, egui::FontId::proportional(11.0));
+        .insert(egui::TextStyle::Body, egui::FontId::proportional(15.0));
+    // Headings, buttons, and small labels use the retro font registered in
+    // FontDefinitions families (see ctx.set_fonts above).
     ctx.set_style(style);
     ctx.style_mut(|style| {
         style.spacing.scroll.floating = false;
-        style.spacing.scroll.bar_width = 8.0;
-        style.spacing.scroll.bar_inner_margin = 6.0;
+        style.spacing.scroll.bar_width = 10.0;
+        style.spacing.scroll.bar_inner_margin = 8.0;
     });
 }
 
@@ -165,7 +176,6 @@ struct NebulaApp {
     versions: Vec<mojang::VersionEntry>,
     selected_version: Option<usize>,
     loading_versions: bool,
-    busy: bool,
     progress: Arc<Mutex<String>>,
 
     mod_query: String,
@@ -194,21 +204,13 @@ struct NebulaApp {
     detail_dir: Option<String>,
     detail_tab: DetailTab,
     topo: Option<egui::TextureHandle>,
-    launch_overlay: bool,
-    launch_title: String,
-    launch_sub: String,
-    launch_verb: String,
-    launch_log: Vec<String>,
-    launch_failed: Option<String>,
-    launch_cancelled: bool,
-    last_progress: String,
-    win_w_text: String,
-    win_h_text: String,
 
-    /// Cancellation flag shared with the install/launch thread.
-    launch_cancel: Option<Arc<AtomicBool>>,
-    /// Child process handle, so cancel can kill the game after it spawns.
-    launch_child: Option<Arc<Mutex<Option<Child>>>>,
+    /// Concurrent installs/launches. Replaces the old single `busy` + overlay.
+    active_launches: Vec<ActiveLaunch>,
+    next_launch_id: u64,
+
+    /// Events from launch threads, tagged with their launch id.
+    launch_rx: Option<Receiver<(u64, LaunchEvent)>>,
 
     /// Instance being renamed (dir) and the new name being typed.
     rename_dir: Option<String>,
@@ -223,7 +225,34 @@ struct NebulaApp {
     ver_rx: Option<Receiver<Result<Vec<mojang::VersionEntry>>>>,
     mod_rx: Option<Receiver<Result<Vec<modrinth::ProjectHit>>>>,
     update_rx: Option<Receiver<Result<Vec<(String, modrinth::UpdateInfo)>>>>,
-    task_rx: Option<Receiver<Result<String>>>,
+}
+
+#[derive(Debug)]
+enum LaunchEvent {
+    Progress(String),
+    Done(Result<String>),
+}
+
+/// One in-flight install or launch task.
+#[derive(Clone, Debug)]
+struct ActiveLaunch {
+    id: u64,
+    name: String,
+    kind: LaunchKind,
+    status: String,
+    progress: String,
+    log: Vec<String>,
+    failed: Option<String>,
+    cancelled: bool,
+    done: bool,
+    cancel: Arc<AtomicBool>,
+    child: Arc<Mutex<Option<Child>>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LaunchKind {
+    Install,
+    Launch,
 }
 
 fn scan_instances() -> Vec<instance::InstanceSummary> {
@@ -317,7 +346,6 @@ impl NebulaApp {
             versions: Vec::new(),
             selected_version: None,
             loading_versions: false,
-            busy: false,
             progress: Arc::new(Mutex::new(String::new())),
             mod_query: String::new(),
             mod_results: Vec::new(),
@@ -347,18 +375,9 @@ impl NebulaApp {
             detail_dir: None,
             detail_tab: DetailTab::Mods,
             topo: None,
-            launch_overlay: false,
-            launch_title: String::new(),
-            launch_sub: String::new(),
-            launch_verb: String::new(),
-            launch_log: Vec::new(),
-            launch_failed: None,
-            last_progress: String::new(),
-            win_w_text: config.window_width.to_string(),
-            win_h_text: config.window_height.to_string(),
-            launch_cancelled: false,
-            launch_cancel: None,
-            launch_child: None,
+            active_launches: Vec::new(),
+            next_launch_id: 0,
+            launch_rx: None,
             rename_dir: None,
             rename_text: String::new(),
             delete_dir: None,
@@ -367,7 +386,6 @@ impl NebulaApp {
             ver_rx: None,
             mod_rx: None,
             update_rx: None,
-            task_rx: None,
         }
     }
 
@@ -387,6 +405,10 @@ impl NebulaApp {
     /// The instance that the Mods page operates on: an explicitly chosen
     /// instance, otherwise the one matching the Home selection, otherwise the
     /// only/first installed instance.
+    fn is_any_launch_active(&self) -> bool {
+        self.active_launches.iter().any(|l| !l.done)
+    }
+
     fn mods_target(&self) -> Option<(String, String, String)> {
         let selected = self.selected_version_id();
         let loader = self.loader_label();
@@ -430,40 +452,61 @@ impl NebulaApp {
         let Some(entry) = self.versions.get(idx).cloned() else {
             return;
         };
-        if self.busy {
-            return;
-        }
-        self.busy = true;
-        self.set_progress("Starting...");
-        self.launch_cancelled = false;
         let custom_name = self.new_name.trim().to_string();
         let display_name = if custom_name.is_empty() {
             entry.id.clone()
         } else {
             custom_name.clone()
         };
-        self.begin_overlay(
-            if launch_after { "Launching" } else { "Installing" },
-            display_name,
-            format!("{} · {}", self.loader_label(), entry.id),
-        );
+        let id = self.next_launch_id;
+        self.next_launch_id += 1;
+        let launch_name = display_name.clone();
+        let launch_kind = if launch_after {
+            LaunchKind::Launch
+        } else {
+            LaunchKind::Install
+        };
+        let progress = Arc::new(Mutex::new(String::new()));
+        self.active_launches.push(ActiveLaunch {
+            id,
+            name: launch_name.clone(),
+            kind: launch_kind,
+            status: if launch_after { "Launching..." } else { "Installing..." }.to_string(),
+            progress: String::new(),
+            log: Vec::new(),
+            failed: None,
+            cancelled: false,
+            done: false,
+            cancel: Arc::new(AtomicBool::new(false)),
+            child: Arc::new(Mutex::new(None)),
+        });
+        let launch_idx = self.active_launches.len() - 1;
+        let (tx, rx) = mpsc::channel();
+        self.launch_rx = Some(rx);
         let (win_w, win_h) = (self.config.window_width, self.config.window_height);
-        let progress = self.progress.clone();
-        let session = self.session.clone();
-        let loader_name = self.loader_label();
         let java = self.config.java_path.clone();
         let memory_mb = self.config.memory_mb;
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.launch_cancel = Some(cancel.clone());
-        let child_slot = Arc::new(Mutex::new(None));
-        self.launch_child = Some(child_slot.clone());
-        let (tx, rx) = mpsc::channel();
-        self.task_rx = Some(rx);
+        let loader_name = self.loader_label();
+        let session = self.session.clone();
+        let entry = entry.clone();
+        let display_name_for_meta = display_name.clone();
+        let progress_clone = progress.clone();
+        ctx.request_repaint();
+
+        let launch_id = id;
+        let tx = tx.clone();
+        let cancel = self.active_launches[launch_idx].cancel.clone();
+        let child_slot = self.active_launches[launch_idx].child.clone();
         thread::spawn(move || {
-            let res = (|| -> Result<String> {
+            let _ = (|| -> Result<()> {
                 if cancel.load(Ordering::Relaxed) {
-                    return Ok("Cancelled.".to_string());
+                    let _ = tx.send((launch_id, LaunchEvent::Done(Ok("Cancelled.".to_string()))));
+                    return Ok(());
                 }
+                let _ = tx.send((
+                    launch_id,
+                    LaunchEvent::Progress("Fetching version...".to_string()),
+                ));
                 let base_json = launch::fetch_version_json(&entry)?;
                 let base_meta = launch::version_meta_from_json(&base_json)?;
                 let (meta, loader_version) = loader::install_exact(
@@ -471,22 +514,20 @@ impl NebulaApp {
                     &base_json,
                     &base_meta,
                     None,
-                    &progress,
+                    &progress_clone,
                 )?;
                 if cancel.load(Ordering::Relaxed) {
-                    return Ok("Cancelled.".to_string());
+                    let _ = tx.send((launch_id, LaunchEvent::Done(Ok("Cancelled.".to_string()))));
+                    return Ok(());
                 }
-                let mut plan = launch::install(&meta, progress.clone(), cancel.clone())?;
+                let mut plan =
+                    launch::install(&meta, progress_clone.clone(), cancel.clone())?;
                 let is_modpack = instance::load(&plan.game_dir)
                     .map(|m| m.modpack.is_some())
                     .unwrap_or(false);
                 if !is_modpack {
                     let instance_meta = instance::InstanceMeta {
-                        name: if custom_name.is_empty() {
-                            entry.id.clone()
-                        } else {
-                            custom_name.clone()
-                        },
+                        name: display_name_for_meta.clone(),
                         mc_version: entry.id.clone(),
                         loader: loader_name.clone(),
                         loader_version,
@@ -512,24 +553,26 @@ impl NebulaApp {
                 }
                 if launch_after {
                     if cancel.load(Ordering::Relaxed) {
-                        return Ok("Cancelled.".to_string());
+                        let _ = tx.send((launch_id, LaunchEvent::Done(Ok("Cancelled.".to_string()))));
+                        return Ok(());
                     }
+                    let _ = tx.send((
+                        launch_id,
+                        LaunchEvent::Progress("Starting game...".to_string()),
+                    ));
                     let child = launch::launch(&plan)?;
                     *child_slot.lock().unwrap() = Some(child);
-                    Ok("Launched.".to_string())
+                    let _ = tx.send((launch_id, LaunchEvent::Done(Ok("Launched.".to_string()))));
                 } else {
-                    Ok("Install complete.".to_string())
+                    let _ = tx.send((launch_id, LaunchEvent::Done(Ok("Install complete.".to_string()))));
                 }
+                Ok(())
             })();
-            let _ = tx.send(res);
             ctx.request_repaint();
         });
     }
 
     fn start_instance(&mut self, dir: String, ctx: egui::Context) {
-        if self.busy {
-            return;
-        }
         let Some(inst) = self
             .instances
             .iter()
@@ -540,28 +583,27 @@ impl NebulaApp {
             return;
         };
 
-        self.busy = true;
-        self.set_progress("Preparing instance...");
-        self.launch_cancelled = false;
-        self.begin_overlay(
-            "Launching",
-            inst.name.clone(),
-            format!("{} · {}", inst.loader, inst.mc_version),
-        );
-        self.config.last_played = inst.dir.clone();
-        let _ = self.config.save();
-        let (win_w, win_h) = (self.config.window_width, self.config.window_height);
-        let progress = self.progress.clone();
-        let session = self.session.clone();
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.launch_cancel = Some(cancel.clone());
-        let child_slot = Arc::new(Mutex::new(None));
-        self.launch_child = Some(child_slot.clone());
+        let id = self.next_launch_id;
+        self.next_launch_id += 1;
+        let progress = Arc::new(Mutex::new(String::new()));
+        self.active_launches.push(ActiveLaunch {
+            id,
+            name: inst.name.clone(),
+            kind: LaunchKind::Launch,
+            status: "Launching...".to_string(),
+            progress: String::new(),
+            log: Vec::new(),
+            failed: None,
+            cancelled: false,
+            done: false,
+            cancel: Arc::new(AtomicBool::new(false)),
+            child: Arc::new(Mutex::new(None)),
+        });
+        let launch_idx = self.active_launches.len() - 1;
         let (tx, rx) = mpsc::channel();
-        self.task_rx = Some(rx);
-
-        // Resolve per-instance launch overrides before the thread so `self`
-        // is not captured across the spawn boundary.
+        self.launch_rx = Some(rx);
+        let (win_w, win_h) = (self.config.window_width, self.config.window_height);
+        let session = self.session.clone();
         let java = inst
             .java_path
             .as_deref()
@@ -569,46 +611,65 @@ impl NebulaApp {
             .unwrap_or(&self.config.java_path)
             .to_string();
         let memory_mb = inst.memory_mb.unwrap_or(self.config.memory_mb);
+        let loader_label = inst.loader.clone();
+        let mc_version = inst.mc_version.clone();
+        let version_url = inst.version_url.clone();
+        let loader_version = inst.loader_version.clone();
+        let progress_clone = progress.clone();
+        ctx.request_repaint();
 
+        self.config.last_played = dir.clone();
+        let _ = self.config.save();
+
+        let launch_id = id;
+        let tx = tx.clone();
+        let cancel = self.active_launches[launch_idx].cancel.clone();
+        let child_slot = self.active_launches[launch_idx].child.clone();
         thread::spawn(move || {
-            let res = (|| -> Result<String> {
+            let _ = (|| -> Result<()> {
                 if cancel.load(Ordering::Relaxed) {
-                    return Ok("Cancelled.".to_string());
+                    let _ = tx.send((launch_id, LaunchEvent::Done(Ok("Cancelled.".to_string()))));
+                    return Ok(());
                 }
-                let base_json = if inst.version_url.is_empty() {
+                let _ = tx.send((
+                    launch_id,
+                    LaunchEvent::Progress("Fetching version...".to_string()),
+                ));
+                let base_json = if version_url.is_empty() {
                     let manifest = mojang::VersionManifest::fetch()?;
                     let entry = manifest
                         .versions
                         .iter()
-                        .find(|version| version.id == inst.mc_version)
+                        .find(|version| version.id == mc_version)
                         .with_context(|| {
                             format!(
                                 "Minecraft {} is not in the version manifest",
-                                inst.mc_version
+                                mc_version
                             )
                         })?;
                     launch::fetch_version_json(entry)?
                 } else {
-                    launch::fetch_json_url(&inst.version_url)?
+                    launch::fetch_json_url(&version_url)?
                 };
                 let base_meta = launch::version_meta_from_json(&base_json)?;
-                let exact = if inst.loader_version.is_empty() {
+                let exact = if loader_version.is_empty() {
                     None
                 } else {
-                    Some(inst.loader_version.as_str())
+                    Some(loader_version.as_str())
                 };
                 let (meta, _) = loader::install_exact(
-                    loader::Loader::from_label(&inst.loader),
+                    loader::Loader::from_label(&loader_label),
                     &base_json,
                     &base_meta,
                     exact,
-                    &progress,
+                    &progress_clone,
                 )?;
                 if cancel.load(Ordering::Relaxed) {
-                    return Ok("Cancelled.".to_string());
+                    let _ = tx.send((launch_id, LaunchEvent::Done(Ok("Cancelled.".to_string()))));
+                    return Ok(());
                 }
                 let mut plan =
-                    launch::install_into(&meta, &inst.dir, progress.clone(), cancel.clone())?;
+                    launch::install_into(&meta, &dir, progress_clone.clone(), cancel.clone())?;
                 if !java.trim().is_empty() {
                     plan.java = java;
                 }
@@ -623,60 +684,87 @@ impl NebulaApp {
                     plan.user_type = "msa".to_string();
                 }
                 if cancel.load(Ordering::Relaxed) {
-                    return Ok("Cancelled.".to_string());
+                    let _ = tx.send((launch_id, LaunchEvent::Done(Ok("Cancelled.".to_string()))));
+                    return Ok(());
                 }
+                let _ = tx.send((
+                    launch_id,
+                    LaunchEvent::Progress("Starting game...".to_string()),
+                ));
                 let child = launch::launch(&plan)?;
                 *child_slot.lock().unwrap() = Some(child);
-                Ok("Launched.".to_string())
+                let _ = tx.send((launch_id, LaunchEvent::Done(Ok("Launched.".to_string()))));
+                Ok(())
             })();
-            let _ = tx.send(res);
             ctx.request_repaint();
         });
     }
 
-    /// Request cancellation of the running install/launch and kill the game
-    /// process if it has already spawned. The thread reports "Cancelled." once
-    /// it observes the flag; until then we remember the request so a racing
-    /// "Launched." result is treated as a cancellation too.
-    fn cancel_launch(&mut self) {
-        self.launch_cancelled = true;
-        if let Some(cancel) = &self.launch_cancel {
-            cancel.store(true, Ordering::Relaxed);
-        }
-        if let Some(slot) = &self.launch_child {
-            if let Ok(mut guard) = slot.lock() {
+    /// Cancel a specific in-flight launch by id, killing its game process if
+    /// already spawned.
+    fn cancel_launch(&mut self, id: u64) {
+        if let Some(launch) = self.active_launches.iter_mut().find(|l| l.id == id && !l.done) {
+            launch.cancelled = true;
+            launch.cancel.store(true, Ordering::Relaxed);
+            if let Ok(mut guard) = launch.child.lock() {
                 if let Some(mut child) = guard.take() {
                     let _ = child.kill();
                     let _ = child.wait();
                 }
             }
         }
-        self.status = "Cancelling...".to_string();
     }
 
     fn start_modpack_import(&mut self, source: String, ctx: egui::Context) {
-        if self.busy || source.trim().is_empty() {
+        if source.trim().is_empty() {
             return;
         }
-        self.busy = true;
-        self.set_progress("Importing modpack...");
-        self.launch_cancelled = false;
-        let source = source.trim().to_string();
-        let progress = self.progress.clone();
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.launch_cancel = Some(cancel.clone());
-        let child_slot = Arc::new(Mutex::new(None));
-        self.launch_child = Some(child_slot.clone());
+        let id = self.next_launch_id;
+        self.next_launch_id += 1;
+        let progress = Arc::new(Mutex::new(String::new()));
+        self.active_launches.push(ActiveLaunch {
+            id,
+            name: "Modpack import".to_string(),
+            kind: LaunchKind::Install,
+            status: "Importing modpack...".to_string(),
+            progress: String::new(),
+            log: Vec::new(),
+            failed: None,
+            cancelled: false,
+            done: false,
+            cancel: Arc::new(AtomicBool::new(false)),
+            child: Arc::new(Mutex::new(None)),
+        });
+        let launch_idx = self.active_launches.len() - 1;
         let (tx, rx) = mpsc::channel();
-        self.task_rx = Some(rx);
+        self.launch_rx = Some(rx);
+        let source = source.trim().to_string();
+        let progress_clone = progress.clone();
+        ctx.request_repaint();
+
+        let launch_id = id;
+        let tx = tx.clone();
+        let cancel = self.active_launches[launch_idx].cancel.clone();
         thread::spawn(move || {
-            let res = modpack::import(&source, &progress, cancel.clone()).map(|pack| {
-                format!(
-                    "Imported modpack: {} ({} / {} {})",
-                    pack.name, pack.mc_version, pack.loader, pack.loader_version
-                )
-            });
-            let _ = tx.send(res);
+            let _ = (|| -> Result<()> {
+                if cancel.load(Ordering::Relaxed) {
+                    let _ = tx.send((launch_id, LaunchEvent::Done(Ok("Cancelled.".to_string()))));
+                    return Ok(());
+                }
+                let _ = tx.send((
+                    launch_id,
+                    LaunchEvent::Progress("Reading modpack...".to_string()),
+                ));
+                let pack = modpack::import(&source, &progress_clone, cancel.clone())?;
+                let _ = tx.send((
+                    launch_id,
+                    LaunchEvent::Done(Ok(format!(
+                        "Imported modpack: {} ({} / {} {})",
+                        pack.name, pack.mc_version, pack.loader, pack.loader_version
+                    ))),
+                ));
+                Ok(())
+            })();
             ctx.request_repaint();
         });
     }
@@ -704,9 +792,6 @@ impl NebulaApp {
         let Some((instance, version, loader)) = self.mods_target() else {
             return;
         };
-        if self.busy {
-            return;
-        }
         if loader == "Vanilla" {
             self.status = "Choose Fabric, Quilt, NeoForge or Forge to install mods.".to_string();
             return;
@@ -714,13 +799,30 @@ impl NebulaApp {
         let Ok(instance) = launch::instance_dir(&instance) else {
             return;
         };
-        self.busy = true;
-        self.set_progress("Installing mod...");
-        let progress = self.progress.clone();
+        let id = self.next_launch_id;
+        self.next_launch_id += 1;
+        self.active_launches.push(ActiveLaunch {
+            id,
+            name: format!("Install {title}"),
+            kind: LaunchKind::Install,
+            status: "Installing mod...".to_string(),
+            progress: String::new(),
+            log: Vec::new(),
+            failed: None,
+            cancelled: false,
+            done: false,
+            cancel: Arc::new(AtomicBool::new(false)),
+            child: Arc::new(Mutex::new(None)),
+        });
         let (tx, rx) = mpsc::channel();
-        self.task_rx = Some(rx);
+        self.launch_rx = Some(rx);
+        let progress = self.progress.clone();
+        ctx.request_repaint();
+
+        let launch_id = id;
+        let tx = tx.clone();
         thread::spawn(move || {
-            let res = (|| -> Result<String> {
+            let _ = (|| -> Result<()> {
                 let installed = modrinth::install_with_dependencies(
                     &project_id,
                     &title,
@@ -734,9 +836,12 @@ impl NebulaApp {
                     .map(|m| m.name.as_str())
                     .collect::<Vec<_>>()
                     .join(", ");
-                Ok(format!("Mods installed: {names}"))
+                let _ = tx.send((
+                    launch_id,
+                    LaunchEvent::Done(Ok(format!("Mods installed: {names}"))),
+                ));
+                Ok(())
             })();
-            let _ = tx.send(res);
             ctx.request_repaint();
         });
     }
@@ -877,58 +982,68 @@ impl NebulaApp {
                 }
             }
         }
-        if let Some(rx) = &self.task_rx {
-            if let Ok(res) = rx.try_recv() {
-                self.busy = false;
-                let cancelled = self.launch_cancelled;
-                self.launch_cancelled = false;
-                self.launch_cancel = None;
-                self.launch_child = None;
-                self.task_rx = None;
-                match res {
-                    Ok(msg) => {
-                        let launched = msg == "Launched.";
-                        let was_cancelled = cancelled || msg == "Cancelled.";
-                        let installed_mod = msg.starts_with("Mods installed");
-                        let imported_modpack = msg.starts_with("Imported modpack");
-                        self.status = if was_cancelled {
-                            "Cancelled.".to_string()
-                        } else {
-                            msg.clone()
-                        };
-                        self.set_progress(&self.status);
-                        if !launched {
-                            self.instances = scan_instances();
-                        }
-                        if imported_modpack {
-                            self.import_open = false;
-                            self.import_path.clear();
-                        }
-                        if installed_mod || self.page == Page::Mods {
-                            self.refresh_mods();
-                        }
-                        if launched && !was_cancelled && self.config.close_after_launch {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-                        if self.launch_overlay {
-                            self.launch_overlay = false;
-                            if msg == "Install complete." && self.page == Page::New {
-                                self.new_name.clear();
-                                self.page = Page::Library;
-                            }
+        // Poll launch events from all in-flight tasks.
+        if let Some(rx) = &self.launch_rx {
+            let mut events: Vec<(u64, LaunchEvent)> = Vec::new();
+            while let Ok(e) = rx.try_recv() {
+                events.push(e);
+            }
+            for (id, event) in events {
+                match event {
+                    LaunchEvent::Progress(msg) => {
+                        if let Some(launch) = self.active_launches.iter_mut().find(|l| l.id == id)
+                        {
+                            launch.progress = msg.clone();
+                            launch.status = msg;
                         }
                     }
-                    Err(e) => {
-                        let msg = format!("Error: {e:#}");
-                        if cancelled {
-                            self.status = "Cancelled.".to_string();
-                            self.set_progress("Cancelled.");
-                        } else {
-                            self.status = msg.clone();
-                            self.set_progress(&msg);
-                            if self.launch_overlay {
-                                self.launch_failed = Some(msg);
+                    LaunchEvent::Done(res) => {
+                        let is_import = res
+                            .as_ref()
+                            .ok()
+                            .map(|m| m.starts_with("Imported modpack"))
+                            .unwrap_or(false);
+                        let is_launched = res
+                            .as_ref()
+                            .ok()
+                            .map(|m| m == "Launched.")
+                            .unwrap_or(false);
+                        if let Some(pos) = self
+                            .active_launches
+                            .iter()
+                            .position(|l| l.id == id)
+                        {
+                            let launch = &mut self.active_launches[pos];
+                            launch.done = true;
+                            match res {
+                                Ok(msg) => {
+                                    launch.status = msg.clone();
+                                    if msg == "Cancelled." {
+                                        launch.cancelled = true;
+                                    }
+                                    if msg == "Install complete." && self.page == Page::New {
+                                        self.new_name.clear();
+                                        self.page = Page::Library;
+                                    }
+                                    if msg == "Launched." && self.config.close_after_launch {
+                                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                    }
+                                }
+                                Err(e) => {
+                                    let msg = format!("Error: {e:#}");
+                                    launch.status = msg.clone();
+                                    launch.failed = Some(msg);
+                                }
                             }
+                        }
+                        if is_import {
+                            self.import_open = false;
+                            self.import_path.clear();
+                        } else {
+                            self.instances = scan_instances();
+                        }
+                        if is_launched && self.page == Page::Mods {
+                            self.refresh_mods();
                         }
                     }
                 }
@@ -937,7 +1052,7 @@ impl NebulaApp {
     }
 
     fn bottom_bar(&mut self, ctx: &egui::Context) {
-        if self.status.is_empty() {
+        if self.status.is_empty() && !self.is_any_launch_active() {
             return;
         }
         egui::TopBottomPanel::bottom("statusbar")
@@ -948,12 +1063,154 @@ impl NebulaApp {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if self.busy {
+                    if self.is_any_launch_active() {
                         ui.spinner();
                     }
                     ui.label(RichText::new(&self.status).color(MUTED).size(11.0));
                 });
             });
+    }
+
+    /// Right-side panel showing all in-flight installs/launches with per-task
+    /// progress, logs, and individual cancel buttons.
+    fn launch_panel(&mut self, ctx: &egui::Context) {
+        if self.active_launches.is_empty() {
+            return;
+        }
+        // Snapshot launch data for rendering; actions are applied after egui
+        // returns so we don't borrow self mutably while iterating.
+        let rows: Vec<(u64, String, bool, bool, Option<String>, String)> = self
+            .active_launches
+            .iter()
+            .map(|l| {
+                let kind_label = match l.kind {
+                    LaunchKind::Install => "Installing",
+                    LaunchKind::Launch => "Launching",
+                };
+                let progress_text = format!("{kind_label} · {}", l.progress);
+                (
+                    l.id,
+                    l.name.clone(),
+                    l.done,
+                    l.cancelled,
+                    l.failed.clone(),
+                    progress_text,
+                )
+            })
+            .collect();
+
+        let mut cancel_ids: Vec<u64> = Vec::new();
+        let mut dismiss_ids: Vec<u64> = Vec::new();
+
+        egui::SidePanel::right("launch_panel")
+            .default_width(340.0)
+            .resizable(false)
+            .frame(
+                egui::Frame::none()
+                    .fill(PANEL)
+                    .inner_margin(egui::Margin::symmetric(10.0, 10.0)),
+            )
+            .show(ctx, |ui| {
+                ui.label(RichText::new("Active launches").size(13.0).strong());
+                ui.add_space(8.0);
+
+                for (id, name, done, cancelled, failed, progress_text) in &rows {
+                    egui::Frame::none()
+                        .fill(CARD)
+                        .stroke(Stroke::new(1.0_f32, BORDER))
+                        .rounding(Rounding::same(12.0))
+                        .inner_margin(egui::Margin::symmetric(12.0, 10.0))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(name).size(13.0).strong());
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if *done {
+                                        if failed.is_some() {
+                                            ui.label(
+                                                RichText::new("FAILED")
+                                                    .color(Color32::from_rgb(240, 120, 120))
+                                                    .size(10.0)
+                                                    .strong(),
+                                            );
+                                        } else if *cancelled {
+                                            ui.label(
+                                                RichText::new("Cancelled")
+                                                    .color(MUTED)
+                                                    .size(10.0),
+                                            );
+                                        } else {
+                                            ui.label(
+                                                RichText::new("Done")
+                                                    .color(Color32::from_rgb(104, 217, 150))
+                                                    .size(10.0),
+                                            );
+                                        }
+                                        if ui
+                                            .add(ghost_button("Dismiss").small())
+                                            .clicked()
+                                        {
+                                            dismiss_ids.push(*id);
+                                        }
+                                    } else {
+                                        if ui
+                                            .add(
+                                                egui::Button::new(RichText::new("Cancel").color(Color32::WHITE))
+                                                    .fill(Color32::from_rgb(90, 60, 60))
+                                                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(150, 90, 90)))
+                                                    .rounding(Rounding::same(8.0))
+                                                    .min_size(Vec2::new(64.0, 28.0)),
+                                            )
+                                            .clicked()
+                                        {
+                                            cancel_ids.push(*id);
+                                        }
+                                    }
+                                });
+                            });
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(progress_text).color(MUTED).size(11.0),
+                            );
+                            // Simple progress bar from the status text (no % available).
+                            let rect = ui.available_rect_before_wrap();
+                            ui.painter().rect_filled(
+                                rect,
+                                Rounding::same(4.0),
+                                Color32::from_rgb(36, 36, 41),
+                            );
+                            let frac = if progress_text.contains("complete")
+                                || progress_text.contains("Launched")
+                                || progress_text.contains("Cancelled")
+                                || progress_text.contains("Error")
+                            {
+                                1.0
+                            } else {
+                                0.5
+                            };
+                            if frac > 0.0 {
+                                let fill = Rect::from_min_max(
+                                    rect.min,
+                                    egui::pos2(
+                                        rect.left() + rect.width() * frac,
+                                        rect.bottom(),
+                                    ),
+                                );
+                                ui.painter().rect_filled(fill, Rounding::same(4.0), ACCENT_DIM);
+                            }
+                        });
+                    ui.add_space(8.0);
+                }
+            });
+
+        for id in cancel_ids {
+            self.cancel_launch(id);
+        }
+        for id in dismiss_ids {
+            self.active_launches.retain(|l| l.id != id);
+        }
+        if self.active_launches.is_empty() {
+            self.launch_rx = None;
+        }
     }
 
     fn import_window(&mut self, ctx: &egui::Context) {
@@ -985,7 +1242,7 @@ impl NebulaApp {
                     }
                     if ui
                         .add_enabled(
-                            !self.busy && !self.import_path.trim().is_empty(),
+                            !self.is_any_launch_active() && !self.import_path.trim().is_empty(),
                             egui::Button::new(RichText::new("Import").color(Color32::WHITE))
                                 .fill(ACCENT),
                         )
@@ -993,7 +1250,7 @@ impl NebulaApp {
                     {
                         start = true;
                     }
-                    if self.busy {
+                    if self.is_any_launch_active() {
                         ui.spinner();
                     }
                 });
@@ -1045,43 +1302,23 @@ impl eframe::App for NebulaApp {
 
         let previous_page = self.page;
 
-        // Keep a short log of progress messages for the launch screen.
-        let progress_now = self.progress.lock().map(|p| p.clone()).unwrap_or_default();
-        if self.busy && !progress_now.is_empty() && progress_now != self.last_progress {
-            self.launch_log.push(format!("[info] {progress_now}"));
-            if self.launch_log.len() > 60 {
-                self.launch_log.remove(0);
-            }
-            self.last_progress = progress_now;
-        }
-
         self.sidebar(ctx);
-        if !self.launch_overlay {
-            self.bottom_bar(ctx);
-        }
+        self.launch_panel(ctx);
+        self.bottom_bar(ctx);
 
-        let overlay = self.launch_overlay;
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(BG).inner_margin(if overlay {
-                egui::Margin::same(0.0)
-            } else {
-                egui::Margin::symmetric(30.0, 24.0)
-            }))
+            .frame(egui::Frame::none().fill(BG).inner_margin(egui::Margin::symmetric(30.0, 24.0)))
             .show(ctx, |ui| {
-                if overlay {
-                    self.launch_ui(ui, ctx);
-                } else {
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| match self.page {
-                            Page::Home => self.home_ui(ui, ctx),
-                            Page::Library => self.library_ui(ui, ctx),
-                            Page::Mods => self.mods_ui(ui, ctx),
-                            Page::New => self.new_ui(ui, ctx),
-                            Page::Settings => self.settings_ui(ui),
-                            Page::Instance => self.instance_ui(ui, ctx),
-                        });
-                }
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| match self.page {
+                        Page::Home => self.home_ui(ui, ctx),
+                        Page::Library => self.library_ui(ui, ctx),
+                        Page::Mods => self.mods_ui(ui, ctx),
+                        Page::New => self.new_ui(ui, ctx),
+                        Page::Settings => self.settings_ui(ui),
+                        Page::Instance => self.instance_ui(ui, ctx),
+                    });
             });
 
         if self.page != previous_page {
@@ -1159,7 +1396,12 @@ impl eframe::App for NebulaApp {
             }
         }
 
-        if self.busy || self.loading_versions || self.mod_searching || self.auth_rx.is_some() {
+        if self.is_any_launch_active()
+            || self.loading_versions
+            || self.mod_searching
+            || self.auth_rx.is_some()
+            || self.launch_rx.is_some()
+        {
             ctx.request_repaint();
         }
     }

@@ -349,16 +349,6 @@ impl NebulaApp {
         }
     }
 
-    pub(super) fn begin_overlay(&mut self, verb: &str, title: String, sub: String) {
-        self.launch_overlay = true;
-        self.launch_verb = verb.to_string();
-        self.launch_title = title;
-        self.launch_sub = sub;
-        self.launch_log.clear();
-        self.launch_failed = None;
-        self.last_progress.clear();
-    }
-
     fn open_detail(&mut self, dir: String) {
         self.detail_dir = Some(dir.clone());
         self.mods_instance = Some(dir);
@@ -412,7 +402,6 @@ impl NebulaApp {
                         || (target == Page::Library && self.page == Page::Instance);
                     if nav_item(ui, text, selected) {
                         self.page = target;
-                        self.launch_overlay = false;
                     }
                 }
 
@@ -449,7 +438,6 @@ impl NebulaApp {
 
         if go_settings {
             self.page = Page::Settings;
-            self.launch_overlay = false;
         }
     }
 
@@ -493,7 +481,7 @@ impl NebulaApp {
                         ui.horizontal(|ui| {
                             if ui
                                 .add_enabled(
-                                    !self.busy,
+                                    !self.is_any_launch_active(),
                                     primary_button("Play").min_size(Vec2::new(88.0, 38.0)),
                                 )
                                 .clicked()
@@ -874,7 +862,7 @@ impl NebulaApp {
             .as_ref()
             .map(|(_, _, loader)| loader != "Vanilla")
             .unwrap_or(false)
-            && !self.busy;
+            && !self.is_any_launch_active();
         let mut install: Option<(String, String)> = None;
         let results = self.mod_results.clone();
         card_frame().show(ui, |ui| {
@@ -993,16 +981,41 @@ impl NebulaApp {
                                 );
                                 let selected = self.selected_version == Some(i);
                                 if selected {
-                                    ui.painter().rect_filled(rect, Rounding::same(0.0), CARD_HI);
+                                    ui.painter()
+                                        .rect_filled(rect, Rounding::same(8.0), CARD_HI);
                                 } else if response.hovered() {
                                     ui.painter().rect_filled(
                                         rect,
-                                        Rounding::same(0.0),
+                                        Rounding::same(8.0),
                                         Color32::from_rgb(24, 24, 26),
                                     );
                                 }
+                                // Minecraft-style grass block icon next to each version.
+                                let block = Rect::from_min_size(
+                                    egui::pos2(rect.left() + 8.0, rect.center().y - 10.0),
+                                    Vec2::splat(20.0),
+                                );
+                                let painter = ui.painter();
+                                painter.rect_filled(
+                                    block,
+                                    Rounding::same(2.0),
+                                    Color32::from_rgb(106, 160, 64),
+                                ); // grass top
+                                painter.rect_filled(
+                                    Rect::from_min_max(
+                                        egui::pos2(block.left(), block.center().y),
+                                        egui::pos2(block.right(), block.bottom()),
+                                    ),
+                                    Rounding::same(2.0),
+                                    Color32::from_rgb(139, 119, 101),
+                                ); // dirt
+                                painter.rect_stroke(
+                                    block,
+                                    Rounding::same(2.0),
+                                    Stroke::new(1.0_f32, Color32::from_rgb(60, 80, 40)),
+                                );
                                 ui.painter().text(
-                                    egui::pos2(rect.left() + 18.0, rect.center().y),
+                                    egui::pos2(rect.left() + 36.0, rect.center().y),
                                     Align2::LEFT_CENTER,
                                     &self.versions[i].id,
                                     FontId::proportional(15.0),
@@ -1069,7 +1082,7 @@ impl NebulaApp {
                     let mut memory = self.config.memory_mb;
                     memory_bar(ui, &mut memory, false);
                     ui.add_space(10.0);
-                    let can = !self.busy && self.selected_version.is_some();
+                    let can = !self.is_any_launch_active() && self.selected_version.is_some();
                     ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
                         if ui
                             .add_enabled(
@@ -1154,7 +1167,7 @@ impl NebulaApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add_enabled(
-                        !self.busy,
+                        !self.is_any_launch_active(),
                         primary_button("Play").min_size(Vec2::new(84.0, 42.0)),
                     )
                     .clicked()
@@ -1288,7 +1301,7 @@ impl NebulaApp {
                             );
                             if ui
                                 .add_enabled(
-                                    !self.busy && self.rename_text.trim() != inst.name,
+                                    !self.is_any_launch_active() && self.rename_text.trim() != inst.name,
                                     primary_button("Rename").small(),
                                 )
                                 .clicked()
@@ -1359,7 +1372,7 @@ impl NebulaApp {
                         if changed {
                             if ui
                                 .add_enabled(
-                                    !self.busy,
+                                    !self.is_any_launch_active(),
                                     primary_button("Apply overrides"),
                                 )
                                 .clicked()
@@ -1624,34 +1637,25 @@ impl NebulaApp {
         );
 
         ui.add_space(14.0);
-        let half = (ui.available_width() - 16.0) / 2.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
             ui.vertical(|ui| {
                 field_label(ui, "Window width");
                 ui.add_space(2.0);
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.win_w_text)
-                        .margin(Vec2::new(14.0, 12.0))
-                        .desired_width(half),
+                    egui::DragValue::new(&mut self.config.window_width)
+                        .range(320..=7680),
                 );
             });
             ui.vertical(|ui| {
                 field_label(ui, "Window height");
                 ui.add_space(2.0);
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.win_h_text)
-                        .margin(Vec2::new(14.0, 12.0))
-                        .desired_width(half),
+                    egui::DragValue::new(&mut self.config.window_height)
+                        .range(240..=4320),
                 );
             });
         });
-        if let Ok(w) = self.win_w_text.trim().parse::<u32>() {
-            self.config.window_width = w.clamp(320, 7680);
-        }
-        if let Ok(h) = self.win_h_text.trim().parse::<u32>() {
-            self.config.window_height = h.clamp(240, 4320);
-        }
 
         ui.add_space(16.0);
         field_label(
@@ -1708,149 +1712,4 @@ impl NebulaApp {
 
     // ----- Launch screen ----------------------------------------------
 
-    pub(super) fn launch_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        self.ensure_topo(ctx);
-        let area = ui.max_rect();
-        self.paint_topo(ui, area, 0.0);
-        ui.painter()
-            .rect_filled(area, Rounding::same(0.0), Color32::from_black_alpha(70));
-
-        let width = 640.0_f32.min(area.width() - 60.0);
-        let left = area.center().x - width / 2.0;
-        let rect = Rect::from_min_max(
-            egui::pos2(left, area.top() + area.height() * 0.2),
-            egui::pos2(left + width, area.bottom() - 20.0),
-        );
-        let failed = self.launch_failed.clone();
-        let progress = if failed.is_some() {
-            self.last_progress.clone()
-        } else {
-            self.progress.lock().map(|p| p.clone()).unwrap_or_default()
-        };
-        let (stage, frac) = launch_stage(&progress);
-        let mut close = false;
-
-        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
-            ui.label(
-                RichText::new(format!("{} {}", self.launch_verb, self.launch_title))
-                    .size(30.0)
-                    .strong(),
-            );
-            ui.add_space(4.0);
-            ui.label(RichText::new(&self.launch_sub).color(MUTED).size(14.0));
-            ui.add_space(16.0);
-
-            let (bar, _) = ui.allocate_exact_size(Vec2::new(width, 6.0), Sense::hover());
-            ui.painter()
-                .rect_filled(bar, Rounding::same(3.0), Color32::from_rgba_unmultiplied(60, 60, 66, 160));
-            let overall = if failed.is_some() {
-                ((stage as f32 + frac) / 5.0).clamp(0.02, 0.98)
-            } else {
-                ((stage as f32 + frac) / 5.0).clamp(0.03, 1.0)
-            };
-            let fill = Rect::from_min_max(
-                bar.min,
-                egui::pos2(bar.left() + bar.width() * overall, bar.bottom()),
-            );
-            ui.painter().rect_filled(
-                fill,
-                Rounding::same(3.0),
-                if failed.is_some() {
-                    Color32::from_rgb(220, 90, 90)
-                } else {
-                    ACCENT_DIM
-                },
-            );
-            ui.add_space(14.0);
-
-            card_frame()
-                .fill(with_alpha(CARD, 238))
-                .inner_margin(egui::Margin::symmetric(18.0, 12.0))
-                .show(ui, |ui| {
-                    ui.set_width(width - 38.0);
-                    let steps = [
-                        "Preparing loader",
-                        "Game client",
-                        "Libraries",
-                        "Assets",
-                        "Starting game",
-                    ];
-                    for (i, label) in steps.iter().enumerate() {
-                        let (row, _) =
-                            ui.allocate_exact_size(Vec2::new(width - 38.0, 26.0), Sense::hover());
-                        let done = i < stage;
-                        let color = if done || i == stage { TEXT } else { MUTED };
-                        if done {
-                            draw_check(
-                                ui.painter(),
-                                egui::pos2(row.left() + 8.0, row.center().y),
-                                TEXT,
-                            );
-                        }
-                        ui.painter().text(
-                            egui::pos2(row.left() + 28.0, row.center().y),
-                            Align2::LEFT_CENTER,
-                            *label,
-                            FontId::proportional(15.0),
-                            color,
-                        );
-                    }
-                });
-            ui.add_space(12.0);
-
-            card_frame()
-                .fill(with_alpha(CARD, 238))
-                .inner_margin(egui::Margin::symmetric(18.0, 12.0))
-                .show(ui, |ui| {
-                    ui.set_width(width - 38.0);
-                    let start = self.launch_log.len().saturating_sub(5);
-                    for line in &self.launch_log[start..] {
-                        ui.label(RichText::new(line).monospace().size(12.5).color(MUTED));
-                    }
-                    if let Some(error) = &failed {
-                        ui.label(
-                            RichText::new(error)
-                                .monospace()
-                                .size(12.5)
-                                .color(Color32::from_rgb(240, 120, 120)),
-                        );
-                    }
-                    if self.launch_log.is_empty() && failed.is_none() {
-                        ui.label(RichText::new("[info] Starting...").monospace().size(12.5).color(MUTED));
-                    }
-                });
-            ui.add_space(12.0);
-
-            let cancelling = self.busy && failed.is_none();
-            let label = if failed.is_some() {
-                "Close"
-            } else if cancelling {
-                "Cancel"
-            } else {
-                "Hide"
-            };
-            ui.horizontal(|ui| {
-                if cancelling {
-                    if ui
-                        .add(
-                            ghost_button(label)
-                                .min_size(Vec2::new(108.0, 40.0))
-                                .fill(Color32::from_rgb(90, 60, 60))
-                                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(150, 90, 90))),
-                        )
-                        .clicked()
-                    {
-                        self.cancel_launch();
-                    }
-                } else if ui.add(ghost_button(label).min_size(Vec2::new(108.0, 40.0))).clicked() {
-                    close = true;
-                }
-            });
-        });
-
-        if close {
-            self.launch_overlay = false;
-            self.launch_failed = None;
-        }
-    }
 }

@@ -65,23 +65,6 @@ fn main() -> eframe::Result<()> {
 }
 
 fn setup_style(ctx: &egui::Context) {
-    // --- Retro pixel font (Press Start 2P) for headings and accents ---
-    let mut fonts = egui::FontDefinitions::default();
-    if let Ok(font_bytes) = std::fs::read("assets/fonts/PressStart2P-Regular.ttf") {
-        fonts.font_data.insert(
-            "nebula_retro".into(),
-            egui::FontData::from_owned(font_bytes),
-        );
-        // Make the default proportional family use the retro font so all UI
-        // text (headings, buttons, body) renders in Press Start 2P.
-        fonts
-            .families
-            .entry(egui::FontFamily::Proportional)
-            .or_default()
-            .insert(0, "nebula_retro".to_owned());
-    }
-    ctx.set_fonts(fonts);
-
     let mut style = (*ctx.style()).clone();
     let mut visuals = egui::Visuals::dark();
 
@@ -132,11 +115,20 @@ fn setup_style(ctx: &egui::Context) {
     style.spacing.button_padding = Vec2::new(16.0, 8.0);
     style.spacing.interact_size = Vec2::new(44.0, 28.0);
     style.spacing.combo_width = 140.0;
+    // Explicitly bind every text style to the retro font so nothing falls back
+    // to the system font.
+    style
+        .text_styles
+        .insert(egui::TextStyle::Heading, egui::FontId::proportional(26.0));
     style
         .text_styles
         .insert(egui::TextStyle::Body, egui::FontId::proportional(15.0));
-    // Headings, buttons, and small labels use the retro font registered in
-    // FontDefinitions families (see ctx.set_fonts above).
+    style
+        .text_styles
+        .insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
     ctx.set_style(style);
     ctx.style_mut(|style| {
         style.spacing.scroll.floating = false;
@@ -225,6 +217,10 @@ struct NebulaApp {
     ver_rx: Option<Receiver<Result<Vec<mojang::VersionEntry>>>>,
     mod_rx: Option<Receiver<Result<Vec<modrinth::ProjectHit>>>>,
     update_rx: Option<Receiver<Result<Vec<(String, modrinth::UpdateInfo)>>>>,
+
+    /// Set to true after the retro font is registered (done on first frame
+    /// because `eframe` may reset fonts after `setup_style`).
+    fonts_registered: bool,
 }
 
 #[derive(Debug)]
@@ -386,6 +382,7 @@ impl NebulaApp {
             ver_rx: None,
             mod_rx: None,
             update_rx: None,
+            fonts_registered: false,
         }
     }
 
@@ -1278,6 +1275,24 @@ impl NebulaApp {
 
 impl eframe::App for NebulaApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !self.fonts_registered {
+            let font_bytes = include_bytes!("../assets/fonts/PressStart2P-Regular.ttf");
+            let mut fonts = egui::FontDefinitions::default();
+            fonts.font_data.insert(
+                "nebula_retro".into(),
+                egui::FontData::from_owned(font_bytes.to_vec()),
+            );
+            // Make the retro font the default proportional family so every text
+            // style resolves to Press Start 2P.
+            fonts
+                .families
+                .entry(egui::FontFamily::Proportional)
+                .or_default()
+                .insert(0, "nebula_retro".to_owned());
+            ctx.set_fonts(fonts);
+            self.fonts_registered = true;
+        }
+
         if !self.initial_fetch_started && self.versions.is_empty() && !self.loading_versions {
             self.initial_fetch_started = true;
             self.start_refresh(ctx.clone());

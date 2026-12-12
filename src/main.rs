@@ -1288,15 +1288,7 @@ impl NebulaApp {
 
 impl eframe::App for NebulaApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.ensure_topo(ctx);
-        if let Some(t) = &self.topo_bg {
-            ctx.layer_painter(egui::LayerId::background()).image(
-                t.id(),
-                ctx.screen_rect(),
-                Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        }
+        self.paint_ambient(ctx);
         if !self.initial_fetch_started && self.versions.is_empty() && !self.loading_versions {
             self.initial_fetch_started = true;
             self.start_refresh(ctx.clone());

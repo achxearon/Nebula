@@ -20,6 +20,37 @@ fn card_frame() -> egui::Frame {
         })
 }
 
+fn scrim(ui: &egui::Ui, rect: Rect, radius: f32, base: u8) {
+    ui.painter().rect_filled(rect, Rounding::same(radius), Color32::from_black_alpha(base));
+    let n = 12;
+    for i in 0..n {
+        let w = rect.width() * (0.85 * (1.0 - i as f32 / n as f32));
+        let r = Rect::from_min_size(rect.min, Vec2::new(w, rect.height()));
+        ui.painter().rect_filled(r, Rounding::same(radius), Color32::from_black_alpha(17));
+    }
+}
+
+fn brand_icon(ui: &mut egui::Ui, px: f32) {
+    const G: [&str; 10] = [
+        "..d.ll.d..", ".d..ll..d.", "..dmwwmd..", ".d.mwwm.d.", "llwwwwwwll",
+        "llwwwwwwll", ".d.mwwm.d.", "..dmwwmd..", ".d..ll..d.", "..d.ll.d..",
+    ];
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(px * 10.0), Sense::hover());
+    for (y, row) in G.iter().enumerate() {
+        for (x, ch) in row.bytes().enumerate() {
+            let c = match ch {
+                b'w' => Color32::WHITE,
+                b'l' => ACCENT,
+                b'm' => ACCENT_DIM,
+                b'd' => Color32::from_rgb(76, 29, 149),
+                _ => continue,
+            };
+            let min = rect.min + Vec2::new(x as f32 * px, y as f32 * px);
+            ui.painter().rect_filled(Rect::from_min_size(min, Vec2::splat(px)), Rounding::ZERO, c);
+        }
+    }
+}
+
 fn page_title(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).size(30.0).strong());
 }
@@ -343,6 +374,28 @@ fn launch_stage(msg: &str) -> (usize, f32) {
 // ---------------------------------------------------------------------------
 
 impl NebulaApp {
+    pub(super) fn paint_ambient(&mut self, ctx: &egui::Context) {
+        self.ensure_topo(ctx);
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let screen = ctx.screen_rect();
+        if let Some(t) = &self.topo_bg {
+            let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            painter.image(t.id(), screen, uv, Color32::WHITE);
+        }
+        let step = 16.0;
+        let dot = Color32::from_white_alpha(34);
+        let mut y = screen.top() + step / 2.0;
+        while y < screen.bottom() {
+            let mut x = screen.left() + step / 2.0;
+            while x < screen.right() {
+                let c = egui::pos2(x.round(), y.round());
+                painter.rect_filled(Rect::from_center_size(c, Vec2::splat(1.0)), Rounding::ZERO, dot);
+                x += step;
+            }
+            y += step;
+        }
+    }
+
     pub(super) fn ensure_topo(&mut self, ctx: &egui::Context) {
         if self.topo_bg.is_none() {
             let mut img = make_topo(480, 270);
@@ -423,7 +476,10 @@ impl NebulaApp {
                 );
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
-                    ui.label(RichText::new("Nebula").color(ACCENT).font(egui::FontId::new(18.0, egui::FontFamily::Name("nebula_retro".into()))));
+                    ui.horizontal(|ui| {
+                        brand_icon(ui, 2.0);
+                        ui.label(RichText::new("Nebula").color(ACCENT).font(egui::FontId::new(18.0, egui::FontFamily::Name("nebula_retro".into()))));
+                    });
                 });
                 ui.add_space(22.0);
 
@@ -701,7 +757,7 @@ impl NebulaApp {
         let avail = ui.available_width();
         let cols = if avail >= 760.0 { 3 } else { 2 };
         let card_w = (avail - gap * (cols as f32 - 1.0)) / cols as f32;
-        let card_h = 124.0;
+        let card_h = 176.0;
         let instances = self.instances.clone();
         let mut open: Option<String> = None;
         let mut play: Option<String> = None;
@@ -724,8 +780,8 @@ impl NebulaApp {
                 self.art.request(&inst.mc_version, ctx);
                 if let Some(tex) = self.art.get(&inst.mc_version) {
                     crate::art::paint_cover(ui, tex, rect, 12.0);
-                    let a = if card.hovered() { 110 } else { 150 };
-                    ui.painter().rect_filled(rect, Rounding::same(20.0), Color32::from_black_alpha(a));
+                    let a = if card.hovered() { 5 } else { 30 };
+                    scrim(ui, rect, 20.0, a);
                 }
                 ui.painter()
                     .rect_stroke(rect, Rounding::same(20.0), Stroke::new(1.0_f32, BORDER));

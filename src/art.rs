@@ -2,11 +2,14 @@ use eframe::egui::{self, Rect, Rounding};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
+type Loaded = (&'static str, egui::ColorImage, egui::ColorImage);
+
 pub struct Art {
     textures: HashMap<&'static str, egui::TextureHandle>,
+    blurred: HashMap<&'static str, egui::TextureHandle>,
     requested: HashSet<&'static str>,
-    tx: Sender<(&'static str, egui::ColorImage)>,
-    rx: Receiver<(&'static str, egui::ColorImage)>,
+    tx: Sender<Loaded>,
+    rx: Receiver<Loaded>,
 }
 
 /// Maps a Minecraft version to a background image name.
@@ -46,16 +49,31 @@ pub fn key_for(v: &str) -> &'static str {
     }
 }
 
+fn to_color(img: &image::RgbaImage) -> egui::ColorImage {
+    egui::ColorImage::from_rgba_unmultiplied(
+        [img.width() as usize, img.height() as usize],
+        img.as_raw(),
+    )
+}
+
 impl Art {
     pub fn new() -> Self {
         let (tx, rx) = channel();
-        Self { textures: HashMap::new(), requested: HashSet::new(), tx, rx }
+        Self {
+            textures: HashMap::new(),
+            blurred: HashMap::new(),
+            requested: HashSet::new(),
+            tx,
+            rx,
+        }
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
-        while let Ok((k, img)) = self.rx.try_recv() {
-            let tex = ctx.load_texture(format!("art-{k}"), img, egui::TextureOptions::LINEAR);
-            self.textures.insert(k, tex);
+        while let Ok((k, full, blur)) = self.rx.try_recv() {
+            let t = ctx.load_texture(format!("art-{k}"), full, egui::TextureOptions::LINEAR);
+            self.textures.insert(k, t);
+            let b = ctx.load_texture(format!("art-blur-{k}"), blur, egui::TextureOptions::LINEAR);
+            self.blurred.insert(k, b);
         }
     }
 
@@ -74,10 +92,12 @@ impl Art {
             let Ok(dir) = crate::launch::data_dir() else { return };
             let path = dir.join("art").join(format!("{key}.jpg"));
             if let Ok(img) = image::open(path) {
-                let rgba = img.to_rgba8();
-                let size = [rgba.width() as usize, rgba.height() as usize];
-                let ci = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-                let _ = tx.send((key, ci));
+                let full = to_color(&img.to_rgba8());
+                let small = img
+                    .resize_exact(192, 108, image::imageops::FilterType::Triangle)
+                    .blur(4.0)
+                    .to_rgba8();
+                let _ = tx.send((key, full, to_color(&small)));
                 ctx.request_repaint();
             }
         });
@@ -85,6 +105,10 @@ impl Art {
 
     pub fn get(&self, version: &str) -> Option<&egui::TextureHandle> {
         self.textures.get(key_for(version))
+    }
+
+    pub fn get_blur(&self, version: &str) -> Option<&egui::TextureHandle> {
+        self.blurred.get(key_for(version))
     }
 }
 
